@@ -14,6 +14,7 @@ from bdo_translate.errors import ApiError, ConfigError, StateError, TransportErr
 from bdo_translate.model.roles import active_model
 from bdo_translate.pipeline.events import Event
 from bdo_translate.pipeline.machine import transition
+from bdo_translate.pipeline.recovery import QUOTA_DEFER_REASONS, RETRY_API_REASONS
 from bdo_translate.pipeline.states import BatchState
 from bdo_translate.quality.defects import check_translation
 from bdo_translate.store.models import Deferred, Quarantine, QueueReason, Verdict, WriteRecord
@@ -123,6 +124,8 @@ def _mark_deferred(ctx: BatchContext, row: Row, reason: str) -> None:
     repo = ctx.services.repo()
     repo.add_deferred(
         Deferred(
+            env=ctx.session.env,
+            mode=ctx.session.mode,
             identity_hash=row.identity_hash,
             batch_id=ctx.batch.id,
             reason=reason,
@@ -223,7 +226,9 @@ async def _reject_written_proposal(ctx: BatchContext, row: Row) -> None:
 def _failure_is_deferred(error: ApiError | ConfigError | TransportError) -> bool:
     return isinstance(error, (ConfigError, TransportError)) or (
         isinstance(error, ApiError)
-        and (error.retryable or error.code in {"network_error", "timeout"})
+        and (
+            error.retryable or error.code in RETRY_API_REASONS or error.code in QUOTA_DEFER_REASONS
+        )
     )
 
 
@@ -525,7 +530,7 @@ async def step_commit(ctx: BatchContext) -> None:
                 elif result.status not in {"ok", "repaired", "unchanged", "reaffirmed", "skipped"}:
                     _mark_quarantine(ctx, row, item, result.code or "invalid_write_status")
                 else:
-                    repo.remove_deferred(row.identity_hash)
+                    repo.remove_deferred(ctx.session.env, ctx.session.mode, row.identity_hash)
                     if channel_name == "proposal":
                         # Причина черги пишеться лише для справжнього запису; dry-run
                         # не додає крок commit, тому сюди не доходить.

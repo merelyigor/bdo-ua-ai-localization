@@ -10,9 +10,9 @@ from bdo_translate.api.endpoints import MAX_ITEMS
 from bdo_translate.batch.row import Row
 from bdo_translate.errors import StateError
 from bdo_translate.model.roles import active_model
+from bdo_translate.pipeline.recovery import RETRY_DEFER_REASONS
 from bdo_translate.pipeline.runner import RunGoal
 from bdo_translate.pipeline.states import BatchState
-from bdo_translate.pipeline.steps import _RETRY_DEFER_REASONS
 from bdo_translate.store.models import Batch, Call, FetchDiagnostic, RunSession, Transition
 from bdo_translate.web.labels import estimate_tokens, label, pluralize, split_out_tokens
 from bdo_translate.web.registry import Action, ActionResult, FormData, Query, Screen, WebState
@@ -130,7 +130,7 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
     goal = _goal(session)
     active_env = state.services.settings.bdo_env
     deferred_rows = repo.deferred_for_mode(session.env, session.mode)
-    retry_deferred_count = sum(item.reason in _RETRY_DEFER_REASONS for item in deferred_rows)
+    retry_deferred_count = sum(item.reason in RETRY_DEFER_REASONS for item in deferred_rows)
     retry_deferred_enabled = _can_retry_deferred(session, retry_deferred_count > 0, active_env)
     retry_deferred_hint = ""
     if session.env != active_env and _retryable_session(session) and retry_deferred_count > 0:
@@ -825,7 +825,7 @@ async def run_retry_deferred(state: WebState, form: FormData) -> ActionResult:
             reason="retry_environment_mismatch",
         )
     deferred = repo.deferred_for_mode(session.env, session.mode)
-    deferred_count = sum(item.reason in _RETRY_DEFER_REASONS for item in deferred)
+    deferred_count = sum(item.reason in RETRY_DEFER_REASONS for item in deferred)
     if not _can_retry_deferred(session, deferred_count > 0, active_env):
         raise StateError(
             "Повтор доступний лише для невдалої сесії або порожньої вибірки "

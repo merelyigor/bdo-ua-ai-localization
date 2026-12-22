@@ -29,10 +29,12 @@ from bdo_translate.errors import ApiError, StateError
 from bdo_translate.model.alias import RowAlias
 from bdo_translate.model.caller import CallOutcome, Override, call_role
 from bdo_translate.model.roles import read_schema_text
-from bdo_translate.model.transport import ROW_FAILURES, FailureReason, ModelCallError
+from bdo_translate.model.transport import FailureReason, ModelCallError
 from bdo_translate.modes import ModeSpec
 from bdo_translate.pipeline.events import EventBus
 from bdo_translate.pipeline.machine import transition
+from bdo_translate.pipeline.recovery import RETRY_DEFER_REASONS as _RETRY_DEFER_REASONS
+from bdo_translate.pipeline.recovery import RETRY_MODEL_REASONS as _TRANSIENT_DEFER_REASONS
 from bdo_translate.pipeline.routing import route_row
 from bdo_translate.pipeline.states import BatchState
 from bdo_translate.quality.defects import Defect, autofix, check_translation
@@ -128,6 +130,8 @@ def _defer(ctx: BatchContext, row: Row, reason: str) -> None:
     """Зберігає рядок у відкладених із причиною."""
     ctx.services.repo().add_deferred(
         Deferred(
+            env=ctx.session.env,
+            mode=ctx.session.mode,
             identity_hash=row.identity_hash,
             batch_id=ctx.batch.id,
             reason=reason,
@@ -173,15 +177,12 @@ def _restore_errors(
             )
 
 
-_TRANSIENT_DEFER_REASONS = frozenset(item.value for item in ROW_FAILURES)
-# Manual retry also includes rows omitted by the worker; proposal-mode auto-retry stays unchanged.
-_RETRY_DEFER_REASONS = _TRANSIENT_DEFER_REASONS | {"missing_item"}
-
-
 def _set_deferred_reason(ctx: BatchContext, item: Deferred, reason: str) -> None:
     """Залишає рядок у журналі deferred, але прибирає його з повторного відбору."""
     ctx.services.repo().add_deferred(
         Deferred(
+            env=item.env,
+            mode=item.mode,
             identity_hash=item.identity_hash,
             batch_id=item.batch_id,
             reason=reason,
@@ -356,7 +357,7 @@ async def _select_proposals(
     fields = ctx.services.modes().defaults.fields
     retryable = {
         item.identity_hash
-        for item in ctx.services.repo().deferred()
+        for item in ctx.services.repo().deferred_for_mode(ctx.session.env, ctx.session.mode)
         if item.reason in _TRANSIENT_DEFER_REASONS
     }
     selected: list[tuple[dict[str, Any], Row]] = []
@@ -408,7 +409,7 @@ async def _select_proposals(
 async def step_fetch(ctx: BatchContext) -> None:
     """Вибирає рядки, фільтрує deferred і завантажує їхній контекст."""
     repo = ctx.services.repo()
-    deferred = repo.deferred_hashes()
+    deferred = repo.deferred_hashes(ctx.session.env, ctx.session.mode)
     target = ctx.session.rows_per_batch
     cursor = ctx.cursor
     selected: list[tuple[dict[str, Any], Row]] = []

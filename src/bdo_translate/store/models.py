@@ -233,6 +233,8 @@ class Deferred(SQLModel, table=True):
 
     __tablename__ = "deferred"
 
+    env: str = Field(primary_key=True)
+    mode: str = Field(primary_key=True)
     identity_hash: str = Field(primary_key=True)
     batch_id: str
     reason: str

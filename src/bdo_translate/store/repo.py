@@ -407,9 +407,12 @@ class Repo:
             connection.exec_driver_sql("VACUUM")
         return counts
 
-    def deferred_hashes(self) -> set[str]:
-        """Повертає identity hash усіх відкладених рядків."""
-        statement = select(Deferred.identity_hash)
+    def deferred_hashes(self, env: str, mode: str) -> set[str]:
+        """Повертає identity hash відкладених рядків указаного середовища й режиму."""
+        statement = select(Deferred.identity_hash).where(
+            cast(Any, Deferred.env) == env,
+            cast(Any, Deferred.mode) == mode,
+        )
         with self._session() as session:
             return set(session.exec(statement).all())
 
@@ -435,9 +438,7 @@ class Repo:
         """Повертає відкладені рядки лише з указаного середовища й режиму."""
         statement = (
             select(Deferred)
-            .join(Batch, cast(Any, Deferred.batch_id) == cast(Any, Batch.id))
-            .join(RunSession, cast(Any, Batch.session_id) == cast(Any, RunSession.id))
-            .where(RunSession.env == env, RunSession.mode == mode)
+            .where(cast(Any, Deferred.env) == env, cast(Any, Deferred.mode) == mode)
             .order_by(Deferred.created_at, Deferred.identity_hash)
         )
         with self._session() as session:
@@ -449,9 +450,13 @@ class Repo:
             session.merge(deferred)
             session.commit()
 
-    def remove_deferred(self, identity_hash: str) -> None:
+    def remove_deferred(self, env: str, mode: str, identity_hash: str) -> None:
         """Прибирає мітку відкладеного рядка після успішного запису."""
-        statement = delete(Deferred).where(cast(Any, Deferred.identity_hash) == identity_hash)
+        statement = delete(Deferred).where(
+            cast(Any, Deferred.env) == env,
+            cast(Any, Deferred.mode) == mode,
+            cast(Any, Deferred.identity_hash) == identity_hash,
+        )
         with self._session() as session:
             session.exec(statement)
             session.commit()

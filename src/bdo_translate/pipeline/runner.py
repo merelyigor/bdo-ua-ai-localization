@@ -27,7 +27,7 @@ from bdo_translate.errors import ApiError, StateError
 from bdo_translate.model.alias import RowAlias
 from bdo_translate.model.caller import Override
 from bdo_translate.model.roles import active_model, resolve_thinking
-from bdo_translate.model.transport import ROW_FAILURES, FailureReason, ModelCallError
+from bdo_translate.model.transport import FailureReason, ModelCallError
 from bdo_translate.modes import ModeSpec
 from bdo_translate.pipeline.commit import step_commit
 from bdo_translate.pipeline.events import Event, EventBus
@@ -36,6 +36,11 @@ from bdo_translate.pipeline.judge import step_judge
 from bdo_translate.pipeline.machine import transition
 from bdo_translate.pipeline.names import step_names
 from bdo_translate.pipeline.preflight import check_models
+from bdo_translate.pipeline.recovery import (
+    QUOTA_DEFER_REASONS,
+    RETRY_API_REASONS,
+    RETRY_DEFER_REASONS,
+)
 from bdo_translate.pipeline.states import BatchState
 from bdo_translate.pipeline.steps import (
     BatchContext,
@@ -825,11 +830,22 @@ class Runner:
                     last_failure = None
                     consecutive_failures = 0
                 except ModelCallError as error:
-                    if error.failure not in ROW_FAILURES:
+                    role_name = current_role or "unknown"
+                    override = ctx.model_override
+                    failure_log = {
+                        "session_id": session.id,
+                        "batch_id": batch_id,
+                        "role": role_name,
+                        "provider": override.provider if override is not None else "",
+                        "model": override.model if override is not None else "",
+                        "reason": error.failure.value,
+                        "rows": len(ctx.rows),
+                    }
+                    logger.warning("model failure", extra=failure_log)
+                    if error.failure.value not in RETRY_DEFER_REASONS:
                         self._fail_session(session, error.failure.value, batch_id)
                         self._append_resolve_rejections(ctx)
                         return
-                    role_name = current_role or "unknown"
                     transition(
                         repo,
                         self.bus,
@@ -837,7 +853,7 @@ class Runner:
                         BatchState.failed_terminal,
                         error.failure.value,
                     )
-                    self._defer_batch(batch_id, error.failure.value)
+                    self._defer_batch(session, batch_id, error.failure.value)
                     self._append_resolve_rejections(ctx)
                     self._publish(
                         "failure",
@@ -859,19 +875,33 @@ class Runner:
                 except ApiError as error:
                     location = current_role or current_step
                     reason = f"{error.code} · {location} · {error.message}"
-                    logger.error(
-                        "batch failed session=%s batch=%s step=%s role=%s code=%s status=%s "
-                        "retryable=%s details=%s message=%s",
-                        session.id,
-                        batch_id,
-                        current_step,
-                        current_role or "",
-                        error.code,
-                        error.status,
-                        error.retryable,
-                        json.dumps(error.details, ensure_ascii=False, default=str),
-                        error.message,
+                    defer = (
+                        error.retryable
+                        or error.code in RETRY_API_REASONS
+                        or error.code in QUOTA_DEFER_REASONS
                     )
+                    logger.error(
+                        "batch failed: %s",
+                        error.message,
+                        extra={
+                            "session_id": session.id,
+                            "batch_id": batch_id,
+                            "step": current_step,
+                            "role": current_role or "",
+                            "code": error.code,
+                            "status": error.status,
+                            "retryable": error.retryable,
+                        },
+                    )
+                    if defer:
+                        transition(
+                            repo,
+                            self.bus,
+                            batch_id,
+                            BatchState.failed_terminal,
+                            error.code,
+                        )
+                        self._defer_batch(session, batch_id, error.code)
                     self._fail_session(session, reason, batch_id)
                     self._append_resolve_rejections(ctx)
                     return
@@ -894,12 +924,14 @@ class Runner:
         finally:
             self._batch_id = None
 
-    def _defer_batch(self, batch_id: str, reason: str) -> None:
+    def _defer_batch(self, session: RunSession, batch_id: str, reason: str) -> None:
         repo = self.services.repo()
         created_at = clock.iso(clock.now())
         for row in repo.batch_rows(batch_id):
             repo.add_deferred(
                 Deferred(
+                    env=session.env,
+                    mode=session.mode,
                     identity_hash=row.identity_hash,
                     batch_id=batch_id,
                     reason=reason,

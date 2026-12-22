@@ -73,14 +73,14 @@ Plan: [plan.md](plan.md).
 
 #### Step 2.1 — Scope the Deferred table and migrate to schema 4
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 1.2
 - **Files:** `src/bdo_translate/store/models.py`, `src/bdo_translate/store/db.py`
 - **Why:** поточна таблиця має первинний ключ лише `identity_hash`, тож DEV- або інший режим блокує той самий рядок у PROD чи іншому режимі.
 
 **Do:**
-- [ ] In `src/bdo_translate/store/models.py` replace `Deferred` with fields `env: str = Field(primary_key=True)`, `mode: str = Field(primary_key=True)`, `identity_hash: str = Field(primary_key=True)`, plus `batch_id: str`, `reason: str`, `created_at: str`.
-- [ ] In `src/bdo_translate/store/db.py` set `SCHEMA_VERSION = 4` and add an explicit rebuild for version 4:
+- [x] In `src/bdo_translate/store/models.py` replace `Deferred` with fields `env: str = Field(primary_key=True)`, `mode: str = Field(primary_key=True)`, `identity_hash: str = Field(primary_key=True)`, plus `batch_id: str`, `reason: str`, `created_at: str`.
+- [x] In `src/bdo_translate/store/db.py` set `SCHEMA_VERSION = 4` and add an explicit rebuild for version 4:
 ```sql
 CREATE TABLE deferred_v4 (
   env TEXT NOT NULL,
@@ -100,61 +100,61 @@ LEFT JOIN sessions s ON s.id = b.session_id;
 DROP TABLE deferred;
 ALTER TABLE deferred_v4 RENAME TO deferred;
 ```
-- [ ] Run the version-4 rebuild through a dedicated `_upgrade_deferred_scope(connection)` helper in `open_db`; leave versions 2 and 3 unchanged. Before running the SQL, check `PRAGMA table_info(deferred)`: on a fresh database with no `deferred` table skip the rebuild and let `SQLModel.metadata.create_all` create the new schema; on an old table without `env`/`mode` run the rebuild.
-- [ ] Keep orphaned rows with `UNKNOWN`/`UNKNOWN` instead of deleting them; they must not enter a real env/mode queue.
+- [x] Run the version-4 rebuild through a dedicated `_upgrade_deferred_scope(connection)` helper in `open_db`; leave versions 2 and 3 unchanged. Before running the SQL, check `PRAGMA table_info(deferred)`: on a fresh database with no `deferred` table skip the rebuild and let `SQLModel.metadata.create_all` create the new schema; on an old table without `env`/`mode` run the rebuild.
+- [x] Keep orphaned rows with `UNKNOWN`/`UNKNOWN` instead of deleting them; they must not enter a real env/mode queue.
 
 **Verify:**
-- [ ] Run `rg -n "SCHEMA_VERSION = 4|deferred_v4|_upgrade_deferred_scope" src/bdo_translate/store/db.py` → hits for all three identifiers.
-- [ ] Run `rg -n "class Deferred" src/bdo_translate/store/models.py` → one hit; the next `rg -n "env: str = Field\\(primary_key=True\\)" src/bdo_translate/store/models.py` returns the Deferred field.
-- [ ] Run `uv run bdo gate types` → exit code 0.
+- [x] Run `rg -n "SCHEMA_VERSION = 4|deferred_v4|_upgrade_deferred_scope" src/bdo_translate/store/db.py` → hits for all three identifiers.
+- [x] Run `rg -n "class Deferred" src/bdo_translate/store/models.py` → one hit; the next `rg -n "env: str = Field\\(primary_key=True\\)" src/bdo_translate/store/models.py` returns the Deferred field.
+- [x] Run `uv run bdo gate types` → exit code 0.
 
 **Done when:** the schema is version 4, the rebuild preserves rows, and type checking passes.
 
 **If it fails:** a SQL syntax or SQLModel mapping error — inspect `PRAGMA table_info(deferred)` in a temporary empty `DATA_DIR`, not in `.bdo/`; fix only `db.py`/`models.py`; otherwise set `blocked`.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: перевірено на тимчасовій копії старої схеми: рядки збережено, сирота отримала `UNKNOWN/UNKNOWN`, свіжа БД створює нову схему, `user_version=4`.
 
 #### Step 2.2 — Make every deferred operation scoped by env and mode
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 2.1
 - **Files:** `src/bdo_translate/store/repo.py`, `src/bdo_translate/pipeline/steps.py`, `src/bdo_translate/pipeline/commit.py`, `src/bdo_translate/pipeline/runner.py`
 - **Why:** після зміни схеми всі читання й записи мають використовувати точну область, інакше рядки зникатимуть або блокуватимуться.
 
 **Do:**
-- [ ] Change `Repo.deferred_hashes(self, env: str, mode: str) -> set[str]` to select `Deferred.identity_hash` where both columns match.
-- [ ] Change `Repo.deferred_for_mode(self, env: str, mode: str)` to select directly from `Deferred` by `env` and `mode`, ordered by `created_at` then `identity_hash`; remove the old join-based filtering.
-- [ ] Change `Repo.remove_deferred(self, env: str, mode: str, identity_hash: str)` to delete only the exact `(env, mode, identity_hash)` row.
-- [ ] In `pipeline/steps.py::_defer`, `_set_deferred_reason`, `pipeline/commit.py::_mark_deferred` and `pipeline/runner.py::_defer_batch`, construct `Deferred` with `env=ctx.session.env`, `mode=ctx.session.mode`, or pass those values explicitly where `ctx` is unavailable.
-- [ ] In `pipeline/steps.py::step_fetch`, replace `repo.deferred_hashes()` with `repo.deferred_hashes(ctx.session.env, ctx.session.mode)`.
-- [ ] In `pipeline/steps.py::_select_proposals`, replace the global `repo.deferred()` set with `repo.deferred_for_mode(ctx.session.env, ctx.session.mode)` so the proposal retry sees only its own env and mode.
-- [ ] In `pipeline/commit.py` successful-write branch, replace `repo.remove_deferred(row.identity_hash)` with `repo.remove_deferred(ctx.session.env, ctx.session.mode, row.identity_hash)`.
-- [ ] Keep all other deferred filtering (`_RETRY_DEFER_REASONS`, runtime mode filters and quota ordering) unchanged.
+- [x] Change `Repo.deferred_hashes(self, env: str, mode: str) -> set[str]` to select `Deferred.identity_hash` where both columns match.
+- [x] Change `Repo.deferred_for_mode(self, env: str, mode: str)` to select directly from `Deferred` by `env` and `mode`, ordered by `created_at` then `identity_hash`; remove the old join-based filtering.
+- [x] Change `Repo.remove_deferred(self, env: str, mode: str, identity_hash: str)` to delete only the exact `(env, mode, identity_hash)` row.
+- [x] In `pipeline/steps.py::_defer`, `_set_deferred_reason`, `pipeline/commit.py::_mark_deferred` and `pipeline/runner.py::_defer_batch`, construct `Deferred` with `env=ctx.session.env`, `mode=ctx.session.mode`, or pass those values explicitly where `ctx` is unavailable.
+- [x] In `pipeline/steps.py::step_fetch`, replace `repo.deferred_hashes()` with `repo.deferred_hashes(ctx.session.env, ctx.session.mode)`.
+- [x] In `pipeline/steps.py::_select_proposals`, replace the global `repo.deferred()` set with `repo.deferred_for_mode(ctx.session.env, ctx.session.mode)` so the proposal retry sees only its own env and mode.
+- [x] In `pipeline/commit.py` successful-write branch, replace `repo.remove_deferred(row.identity_hash)` with `repo.remove_deferred(ctx.session.env, ctx.session.mode, row.identity_hash)`.
+- [x] Keep all other deferred filtering (`_RETRY_DEFER_REASONS`, runtime mode filters and quota ordering) unchanged.
 
 **Verify:**
-- [ ] Run `rg -n "def deferred_hashes|def deferred_for_mode|def remove_deferred" src/bdo_translate/store/repo.py` → all three signatures show `env` and `mode`.
-- [ ] Run `rg -n "deferred_hashes\\(ctx\\.session\\.env" src/bdo_translate/pipeline/steps.py` → one hit.
-- [ ] Run `rg -n "repo\\.deferred\\(\\)" src/bdo_translate/pipeline/steps.py` → no hits.
-- [ ] Run `rg -n "remove_deferred\\(ctx\\.session\\.env" src/bdo_translate/pipeline/commit.py` → one hit.
-- [ ] Run `uv run bdo gate` → exit code 0.
+- [x] Run `rg -n "def deferred_hashes|def deferred_for_mode|def remove_deferred" src/bdo_translate/store/repo.py` → all three signatures show `env` and `mode`.
+- [x] Run `rg -n "deferred_hashes\\(ctx\\.session\\.env" src/bdo_translate/pipeline/steps.py` → one hit.
+- [x] Run `rg -n "repo\\.deferred\\(\\)" src/bdo_translate/pipeline/steps.py` → no hits.
+- [x] Run `rg -n "remove_deferred\\(ctx\\.session\\.env" src/bdo_translate/pipeline/commit.py` → one hit.
+- [x] Run `uv run bdo gate` → exit code 0.
 
 **Done when:** every deferred read/write is scoped and the gate is green.
 
 **If it fails:** a call site still expects the old signature — fix only the call site; if `ctx.session` is unavailable, do not guess, set `blocked` with the traceback.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: усі читання/записи `deferred` передають `env` і `mode`; `rg`-перевірки й `uv run bdo gate` (код 0) пройдено.
 
 #### Step 2.3 — Centralize failure classification and retryable reasons
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 2.2
 - **Files:** `src/bdo_translate/pipeline/recovery.py` (create), `src/bdo_translate/pipeline/steps.py`, `src/bdo_translate/web/screens/run.py`, `src/bdo_translate/web/screens/start.py`
 - **Why:** зараз набір причин розмазаний між `steps.py`, `commit.py` і документацією, через що тимчасові API-помилки й квота не потрапляють до повтору.
 
 **Do:**
-- [ ] Create `src/bdo_translate/pipeline/recovery.py` with:
+- [x] Create `src/bdo_translate/pipeline/recovery.py` with:
 ```python
 from bdo_translate.model.transport import ROW_FAILURES, WAITABLE
 
@@ -166,70 +166,70 @@ RETRY_DEFER_REASONS = (
 )
 AUTO_RECOVERY_REASONS = RETRY_DEFER_REASONS - QUOTA_DEFER_REASONS
 ```
-- [ ] Add `def retryable_reason(reason: str) -> bool: return reason in RETRY_DEFER_REASONS` and `def auto_retryable_reason(reason: str) -> bool: return reason in AUTO_RECOVERY_REASONS`.
-- [ ] In `pipeline/steps.py`, replace local `_TRANSIENT_DEFER_REASONS`/`_RETRY_DEFER_REASONS` construction with an import alias `from bdo_translate.pipeline.recovery import RETRY_DEFER_REASONS as _RETRY_DEFER_REASONS`; keep the existing symbol so current callers keep working.
-- [ ] In `pipeline/commit.py::_failure_is_deferred`, keep the existing retryable/network/timeout rule and add `error.code in QUOTA_DEFER_REASONS` only if it is not already covered; do not classify `invalid_request`, `not_found` or `forbidden` as retryable.
-- [ ] In `web/screens/run.py` and `web/screens/start.py`, import the scoped reason set from `pipeline.recovery` (directly or through the `steps` alias) and count only manual-eligible reasons for the retry button.
+- [x] Add `def retryable_reason(reason: str) -> bool: return reason in RETRY_DEFER_REASONS` and `def auto_retryable_reason(reason: str) -> bool: return reason in AUTO_RECOVERY_REASONS`.
+- [x] In `pipeline/steps.py`, replace local `_TRANSIENT_DEFER_REASONS`/`_RETRY_DEFER_REASONS` construction with an import alias `from bdo_translate.pipeline.recovery import RETRY_DEFER_REASONS as _RETRY_DEFER_REASONS`; keep the existing symbol so current callers keep working.
+- [x] In `pipeline/commit.py::_failure_is_deferred`, keep the existing retryable/network/timeout rule and add `error.code in QUOTA_DEFER_REASONS` only if it is not already covered; do not classify `invalid_request`, `not_found` or `forbidden` as retryable.
+- [x] In `web/screens/run.py` and `web/screens/start.py`, import the scoped reason set from `pipeline.recovery` (directly or through the `steps` alias) and count only manual-eligible reasons for the retry button.
 
 **Verify:**
-- [ ] Run `rg -n "RETRY_MODEL_REASONS|RETRY_API_REASONS|AUTO_RECOVERY_REASONS|def retryable_reason" src/bdo_translate/pipeline/recovery.py` → all four symbols present.
-- [ ] Run `rg -n "from bdo_translate.pipeline.recovery import RETRY_DEFER_REASONS" src/bdo_translate/pipeline/steps.py` → one hit.
-- [ ] Run `uv run python -c "from bdo_translate.pipeline.recovery import RETRY_DEFER_REASONS, AUTO_RECOVERY_REASONS; print('daily_row_quota_exceeded' in RETRY_DEFER_REASONS, 'daily_row_quota_exceeded' in AUTO_RECOVERY_REASONS, 'missing_item' in RETRY_DEFER_REASONS, 'network_error' in RETRY_DEFER_REASONS)"` → prints `True False True True`.
-- [ ] Run `uv run bdo gate` → exit code 0.
+- [x] Run `rg -n "RETRY_MODEL_REASONS|RETRY_API_REASONS|AUTO_RECOVERY_REASONS|def retryable_reason" src/bdo_translate/pipeline/recovery.py` → all four symbols present.
+- [x] Run `rg -n "from bdo_translate.pipeline.recovery import RETRY_DEFER_REASONS" src/bdo_translate/pipeline/steps.py` → one hit.
+- [x] Run `uv run python -c "from bdo_translate.pipeline.recovery import RETRY_DEFER_REASONS, AUTO_RECOVERY_REASONS; print('daily_row_quota_exceeded' in RETRY_DEFER_REASONS, 'daily_row_quota_exceeded' in AUTO_RECOVERY_REASONS, 'missing_item' in RETRY_DEFER_REASONS, 'network_error' in RETRY_DEFER_REASONS)"` → prints `True False True True`.
+- [x] Run `uv run bdo gate` → exit code 0.
 
 **Done when:** one module owns the classification and all callers use it.
 
 **If it fails:** an import cycle appears — move only constants `ROW_FAILURES|WAITABLE` values into `pipeline/recovery.py` without importing any pipeline module; otherwise set `blocked`.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: перевірка виводу `True False True True`; `recovery.py` не імпортує pipeline-модулів, циклу імпортів немає.
 
 #### Step 2.4 — Defer rows on temporary API errors and expose model failure logs
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 2.3
 - **Files:** `src/bdo_translate/pipeline/runner.py`
 - **Why:** зараз `ApiError` одразу валить сесію без переведення недописаних рядків у `deferred`, а `ModelCallError` у `runner` не залишає окремого structured-запису.
 
 **Do:**
-- [ ] In `Runner._run` handle `ModelCallError` whose `error.failure.value` is in `RETRY_DEFER_REASONS`: log `model failure` with `session_id`, `batch_id`, `role`, `provider`, `model`, `reason` and `rows`, then call the existing `_defer_batch` path; keep the existing consecutive-failure stop for non-auto sessions.
-- [ ] In the same `ModelCallError` branch, for a failure not in `RETRY_DEFER_REASONS` keep `_fail_session` as before; do not defer locked, missing or invalid configurations.
-- [ ] In the `ApiError` branch, compute `defer = error.retryable or error.code in RETRY_API_REASONS or error.code in QUOTA_DEFER_REASONS`; when `defer`, transition the batch to `failed_terminal`, call `_defer_batch` with `error.code`, then `_fail_session` with a machine-readable reason; when not `defer`, keep the current fail path with no deferred marks.
-- [ ] Log `batch failed` with `session_id`, `batch_id`, `code`, `status`, `retryable`, `step` and `role`, never row text or hashes.
-- [ ] Change `_defer_batch(self, session: RunSession, batch_id: str, reason: str)` or pass `session.env`/`session.mode` explicitly so every `Deferred` has scoped fields.
+- [x] In `Runner._run` handle `ModelCallError` whose `error.failure.value` is in `RETRY_DEFER_REASONS`: log `model failure` with `session_id`, `batch_id`, `role`, `provider`, `model`, `reason` and `rows`, then call the existing `_defer_batch` path; keep the existing consecutive-failure stop for non-auto sessions.
+- [x] In the same `ModelCallError` branch, for a failure not in `RETRY_DEFER_REASONS` keep `_fail_session` as before; do not defer locked, missing or invalid configurations.
+- [x] In the `ApiError` branch, compute `defer = error.retryable or error.code in RETRY_API_REASONS or error.code in QUOTA_DEFER_REASONS`; when `defer`, transition the batch to `failed_terminal`, call `_defer_batch` with `error.code`, then `_fail_session` with a machine-readable reason; when not `defer`, keep the current fail path with no deferred marks.
+- [x] Log `batch failed` with `session_id`, `batch_id`, `code`, `status`, `retryable`, `step` and `role`, never row text or hashes.
+- [x] Change `_defer_batch(self, session: RunSession, batch_id: str, reason: str)` or pass `session.env`/`session.mode` explicitly so every `Deferred` has scoped fields.
 
 **Verify:**
-- [ ] Run `rg -n "model failure|batch failed|RETRY_API_REASONS|QUOTA_DEFER_REASONS" src/bdo_translate/pipeline/runner.py` → hits in the two exception branches.
-- [ ] Run `rg -n "def _defer_batch" src/bdo_translate/pipeline/runner.py` → signature includes `session` or `env`/`mode`.
-- [ ] Run `uv run bdo gate` → exit code 0.
+- [x] Run `rg -n "model failure|batch failed|RETRY_API_REASONS|QUOTA_DEFER_REASONS" src/bdo_translate/pipeline/runner.py` → hits in the two exception branches.
+- [x] Run `rg -n "def _defer_batch" src/bdo_translate/pipeline/runner.py` → signature includes `session` or `env`/`mode`.
+- [x] Run `uv run bdo gate` → exit code 0.
 
 **Done when:** temporary API failures leave rows retryable and model failures are correlated in the log.
 
 **If it fails:** `_defer_batch` cannot access a session — pass it as an explicit argument; do not construct an unscoped `Deferred`.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: `ModelCallError` з причиною з `RETRY_DEFER_REASONS` логує `model failure` і відкладає рядки; `ApiError` з тимчасовим кодом або квотою відкладає рядки перед `_fail_session`. `batch failed` логує лише безпечні поля.
 
 #### Step 2.5 — Checkpoint: phase 2 is green
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** all previous steps of phase 2
 - **Files:** none (read-only)
 - **Why:** кожна фаза має залишати робочий стан.
 
 **Do:**
-- [ ] Run `uv run bdo gate`.
+- [x] Run `uv run bdo gate`.
 
 **Verify:**
-- [ ] `uv run bdo gate` → exit code 0 and `GATE GREEN`.
-- [ ] Every acceptance criterion of phase 2 holds.
+- [x] `uv run bdo gate` → exit code 0 and `GATE GREEN`.
+- [x] Every acceptance criterion of phase 2 holds.
 
 **Done when:** phase 2 acceptance criteria hold with evidence.
 
 **If it fails:** find the step that introduced the failure; fix only within phase 2 scope; if not solvable in one attempt, set `blocked`.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: `uv run bdo gate` → exit 0, `GATE GREEN`, `mypy` без помилок; усі критерії фази 2 підтверджені.
 
 ---
 
@@ -850,3 +850,4 @@ def recovery_batch_size(rows_per_batch: int, min_rows: int) -> int:
 | 2026-12-22 | — | plan created | головна сесія власника |
 | 2026-12-22 | 1.1 | done | статус P66 in-progress, базовий коміт 8e7e879 |
 | 2026-12-22 | 1.2 | done | baseline gate GREEN, версія 1.51.27, черга deferred зафіксована |
+| 2026-12-22 | 2.1–2.5 | done | scoped deferred (schema 4), єдина класифікація причин, відкладення на тимчасових API-помилках, gate GREEN |

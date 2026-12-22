@@ -20,8 +20,8 @@ from bdo_translate.errors import ApiError, StateError, TransportError
 from bdo_translate.model.roles import active_model
 from bdo_translate.model.usage import read_usage
 from bdo_translate.pipeline.preflight import check_models
+from bdo_translate.pipeline.recovery import RETRY_DEFER_REASONS
 from bdo_translate.pipeline.runner import RunGoal, corpus_query, generation_key, is_valid_version
-from bdo_translate.pipeline.steps import _RETRY_DEFER_REASONS
 from bdo_translate.web.registry import Action, ActionResult, FormData, Query, Screen, WebState
 from bdo_translate.web.screens.review import cached_review_count
 from bdo_translate.web.screens.sessions import format_local_datetime
@@ -456,7 +456,7 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
     default_client_version = f"{version_parts[0]}.{version_parts[1]}.0"
     repo = state.services.repo()
     deferred_retry_counts = {
-        name: sum(item.reason in _RETRY_DEFER_REASONS for item in repo.deferred_for_mode(env, name))
+        name: sum(item.reason in RETRY_DEFER_REASONS for item in repo.deferred_for_mode(env, name))
         for name in ordered_modes
     }
     return {
