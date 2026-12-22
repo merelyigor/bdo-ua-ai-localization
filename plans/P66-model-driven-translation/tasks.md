@@ -10,53 +10,56 @@ Plan: [plan.md](plan.md).
 
 #### Step 1.1 — Start the plan on a clean tree
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** none
 - **Files:** `plans/P66-model-driven-translation/plan.md`, `plans/README.md` (status change)
 - **Why:** план стартує лише на чистому дереві, щоб зміни плану не змішувалися з чужою роботою.
 
 **Do:**
-- [ ] Run `git status --short` from the repository root. Any line → stop and tell the owner that the plan cannot start until the listed paths are committed or finished; change nothing.
-- [ ] Run `git rev-parse --short HEAD` and write the base commit in `Notes`.
-- [ ] Run `python3 ~/.codex/plugins/cache/merely-harness/merely/1.0.0/skills/dev-standard/scripts/plan.py status --root . P66 in-progress`.
-- [ ] Commit `plan.md` with the regenerated `plans/README.md` under `docs/COMMITS.md`.
-- [ ] Set this step `in-progress` only after the status command succeeded.
+- [x] Run `git status --short` from the repository root. Any line → stop and tell the owner that the plan cannot start until the listed paths are committed or finished; change nothing.
+- [x] Run `git rev-parse --short HEAD` and write the base commit in `Notes`.
+- [x] Run `python3 ~/.codex/plugins/cache/merely-harness/merely/1.0.0/skills/dev-standard/scripts/plan.py status --root . P66 in-progress`.
+- [x] Commit `plan.md` with the regenerated `plans/README.md` under `docs/COMMITS.md`.
+- [x] Set this step `in-progress` only after the status command succeeded.
 
 **Verify:**
-- [ ] `git status --short` shows only `plan.md` and `plans/README.md` before the commit; after commit it is clean except for this plan's `tasks.md`.
-- [ ] `rg -n "^\| Status \| in-progress \|" plans/P66-model-driven-translation/plan.md` returns one hit.
+- [x] `git status --short` shows only `plan.md` and `plans/README.md` before the commit; after commit it is clean except for this plan's `tasks.md`.
+- [x] `rg -n "^\| Status \| in-progress \|" plans/P66-model-driven-translation/plan.md` returns one hit.
 
 **Done when:** the plan is `in-progress` on a clean tree and the base commit is in `Notes`.
 
 **If it fails:** `PLAN_START=REFUSED` or a dirty tree — tell the owner the listed paths and stop.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: дерево чисте; базовий коміт `8e7e879`; `plan.py status` перевів P66 `draft → approved → in-progress`; статус і реєстр закомічено версією 1.51.28.
 
 #### Step 1.2 — Record baseline and private-queue counts
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 1.1
 - **Files:** none (read-only)
 - **Why:** потрібно знати, які збої та скільки відкладених рядків уже були до змін.
 
 **Do:**
-- [ ] Run `uv run bdo gate`.
-- [ ] Run `uv run bdo version` and `git log -1 --oneline`.
-- [ ] Run the read-only query `sqlite3 "file:.bdo/bdo.sqlite?mode=ro" "SELECT s.env, s.mode, d.reason, count(*) FROM deferred d JOIN batches b ON b.id = d.batch_id JOIN sessions s ON s.id = b.session_id GROUP BY s.env, s.mode, d.reason ORDER BY 1,2,3;"`.
-- [ ] Read `plans/P65-retry-deferred/plan.md` and record only its header status and the remaining unverified step number in `Notes`.
-- [ ] Record only counts and statuses in `Notes`; do not copy row text, `identity_hash` or secrets.
+- [x] Run `uv run bdo gate`.
+- [x] Run `uv run bdo version` and `git log -1 --oneline`.
+- [x] Run the read-only query `sqlite3 "file:.bdo/bdo.sqlite?mode=ro" "SELECT s.env, s.mode, d.reason, count(*) FROM deferred d JOIN batches b ON b.id = d.batch_id JOIN sessions s ON s.id = b.session_id GROUP BY s.env, s.mode, d.reason ORDER BY 1,2,3;"`.
+- [x] Read `plans/P65-retry-deferred/plan.md` and record only its header status and the remaining unverified step number in `Notes`.
+- [x] Record only counts and statuses in `Notes`; do not copy row text, `identity_hash` or secrets.
 
 **Verify:**
-- [ ] `Notes` contains the `uv run bdo gate` exit code, `uv run bdo version` value, `git log -1 --oneline` short hash, the SQL query exit code, and counts grouped by env/mode/reason.
-- [ ] No path `.bdo/` was modified by this step.
+- [x] `Notes` contains the `uv run bdo gate` exit code, `uv run bdo version` value, `git log -1 --oneline` short hash, the SQL query exit code, and counts grouped by env/mode/reason.
+- [x] No path `.bdo/` was modified by this step.
 
 **Done when:** the baseline is written in `Notes` and the query was read-only.
 
 **If it fails:** a missing command or SQLite read error — record the exact error and set `blocked`; do not edit `.bdo`.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: `uv run bdo gate` exit 0 (GATE GREEN); `uv run bdo version` → 1.51.27; `git log -1 --oneline` → `8e7e879 Версія: 1.51.27`.
+- 2026-12-22: SQL-запит (read-only, exit 0): PROD/patch — api_rejected 125, empty_content 50, judge_moderation 1, mechanical_defect 8, qa_reject 3, truncated 100; PROD/proposals — api_rejected 5, judge_moderation 1, mechanical_defect 21, qa_reject 1, stream_incomplete 31, truncated 63.
+- 2026-12-22: P65 має статус `blocked`; неверифікований крок — Step 4.2 (write-proof очищення deferred на DEV).
+- 2026-12-22: на момент baseline на PROD ішла активна сесія (`/health` busy=true); її не зупиняли й не змінювали, `.bdo/` лише читали з `mode=ro`.
 
 ---
 
@@ -845,3 +848,5 @@ def recovery_batch_size(rows_per_batch: int, min_rows: int) -> int:
 | Date | Step | Result | Note |
 | --- | --- | --- | --- |
 | 2026-12-22 | — | plan created | головна сесія власника |
+| 2026-12-22 | 1.1 | done | статус P66 in-progress, базовий коміт 8e7e879 |
+| 2026-12-22 | 1.2 | done | baseline gate GREEN, версія 1.51.27, черга deferred зафіксована |

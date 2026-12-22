@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | ID | P66 |
-| Status | draft |
+| Status | in-progress |
 | Created | 2026-12-22 |
 | Last updated | 2026-12-22 |
 | Author | головна сесія власника |
