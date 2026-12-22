@@ -112,7 +112,7 @@ wheels = [
 
 [[package]]
 name = "bdo-ua-translate"
-version = "1.51.29"
+version = "1.51.30"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

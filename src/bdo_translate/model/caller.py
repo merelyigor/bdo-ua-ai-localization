@@ -58,6 +58,7 @@ class CallOutcome:
     failure: str | None = None
     message: str = ""
     attempts: int = 1
+    salvaged: bool = False
 
 
 class _Services(Protocol):
@@ -198,6 +199,49 @@ def unwrap_items(parsed: Any) -> list[Any] | None:
     return None
 
 
+_SALVAGE_FAILURES = frozenset(
+    {FailureReason.TRUNCATED, FailureReason.STREAM_INCOMPLETE, FailureReason.TIMEOUT}
+)
+
+
+def _salvage_items(schema: dict[str, Any], content: str) -> list[Any]:
+    """Повертає лише повністю валідовані items із часткової відповіді моделі."""
+    candidate = content.strip()
+    if not candidate:
+        return []
+    try:
+        parsed, _ = parse_json(candidate)
+    except ModelCallError:
+        return []
+    items = unwrap_items(parsed)
+    properties = schema.get("properties")
+    items_schema = properties.get("items") if isinstance(properties, dict) else None
+    item_schema = items_schema.get("items") if isinstance(items_schema, dict) else None
+    if items is None or not isinstance(item_schema, dict):
+        return []
+    validator = Draft202012Validator(item_schema)
+    item_properties = item_schema.get("properties")
+    names = item_properties if isinstance(item_properties, dict) else {}
+    identity_keys = ("id", "canonical_source", "identity_hash")
+    kept: list[Any] = []
+    seen: set[str] = set()
+    for item in items:
+        if next(validator.iter_errors(item), None) is not None:
+            continue
+        if isinstance(item, dict):
+            identity: str | None = None
+            for key in identity_keys:
+                if key in names or key in item:
+                    value = item.get(key)
+                    identity = value if isinstance(value, str) and value else None
+                    break
+            if identity is None or identity in seen:
+                continue
+            seen.add(identity)
+        kept.append(item)
+    return kept
+
+
 def wait_seconds(error: ModelCallError, waits: int) -> float:
     """Повертає Retry-After або експоненційне очікування з плановою межею."""
     if error.retry_after is not None:
@@ -333,6 +377,13 @@ async def _execute(
             failure = exc
             reply = ModelReply(content=live_content, thinking=live_thinking)
 
+        if failure is not None and failure.failure in _SALVAGE_FAILURES and reply.content.strip():
+            salvaged_items = _salvage_items(schema, reply.content)
+            if salvaged_items:
+                items = salvaged_items
+                parsed = {"items": salvaged_items}
+                salvaged = True
+
         duration_ms = round((time.perf_counter() - started_tick) * 1000)
         call = Call(
             id=call_id,
@@ -362,6 +413,15 @@ async def _execute(
 
         if failure is None:
             return CallOutcome(call_id, True, parsed, items, attempts=attempts)
+        if salvaged and items:
+            return CallOutcome(
+                call_id,
+                True,
+                parsed,
+                items,
+                attempts=attempts,
+                salvaged=True,
+            )
         if failure.failure in WAITABLE:
             waits += 1
             if max_waits is not None and waits > max_waits:

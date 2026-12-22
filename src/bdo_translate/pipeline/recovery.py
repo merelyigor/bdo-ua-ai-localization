@@ -19,3 +19,10 @@ def retryable_reason(reason: str) -> bool:
 def auto_retryable_reason(reason: str) -> bool:
     """Чи можна повторити рядок автоматично без квоти й ручного втручання."""
     return reason in AUTO_RECOVERY_REASONS
+
+
+def recovery_batch_size(rows_per_batch: int, min_rows: int) -> int:
+    """Зменшує пачку вдвічі, не опускаючись нижче recovery-мінімуму."""
+    if rows_per_batch <= min_rows:
+        return min_rows
+    return max(min_rows, rows_per_batch // 2)

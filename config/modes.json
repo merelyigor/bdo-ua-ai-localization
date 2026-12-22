@@ -5,7 +5,11 @@
     "min_rows_per_batch": 5,
     "max_parallel_batches": 1,
     "heal_max_attempts": 3,
-    "fields": "core,classification,layers,tokens,constraints,glossary"
+    "fields": "core,classification,layers,tokens,constraints,glossary",
+    "recovery_max_rounds": 5,
+    "recovery_backoff_seconds": 30,
+    "recovery_min_rows": 1,
+    "model_wait_max": 4
   },
   "modes": {
     "patch":     { "label": "патч · нові рядки в ШІ-шар",          "query": { "patch": "active", "missing": "machine", "exclude_proposed": "1" }, "channel": "machine",  "payload_current": false },

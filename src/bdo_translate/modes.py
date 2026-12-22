@@ -44,6 +44,10 @@ class ModeDefaults(BaseModel):
     max_parallel_batches: int = Field(ge=1)
     heal_max_attempts: int = Field(ge=0)
     fields: str
+    recovery_max_rounds: int = Field(default=5, ge=0, le=20)
+    recovery_backoff_seconds: int = Field(default=30, ge=0, le=900)
+    recovery_min_rows: int = Field(default=1, ge=1, le=50)
+    model_wait_max: int = Field(default=4, ge=0, le=20)
 
 
 class ModesConfig(BaseModel):

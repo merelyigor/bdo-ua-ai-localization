@@ -243,42 +243,42 @@ AUTO_RECOVERY_REASONS = RETRY_DEFER_REASONS - QUOTA_DEFER_REASONS
 
 #### Step 3.1 — Add recovery and wait limits to configuration
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 2.5
 - **Files:** `src/bdo_translate/modes.py`, `config/modes.json`
 - **Why:** без явних меж автоповтор може працювати нескінченно або залишити власника без пояснення.
 
 **Do:**
-- [ ] Add to `ModeDefaults`:
+- [x] Add to `ModeDefaults`:
 ```python
 recovery_max_rounds: int = Field(default=5, ge=0, le=20)
 recovery_backoff_seconds: int = Field(default=30, ge=0, le=900)
 recovery_min_rows: int = Field(default=1, ge=1, le=50)
 model_wait_max: int = Field(default=4, ge=0, le=20)
 ```
-- [ ] Add the same four keys with values `5`, `30`, `1`, `4` to `config/modes.json` under `defaults`.
-- [ ] Do not change `rows_per_batch`, `min_rows_per_batch`, `heal_max_attempts` or mode queries.
+- [x] Add the same four keys with values `5`, `30`, `1`, `4` to `config/modes.json` under `defaults`.
+- [x] Do not change `rows_per_batch`, `min_rows_per_batch`, `heal_max_attempts` or mode queries.
 
 **Verify:**
-- [ ] Run `uv run python -c "from pathlib import Path; from bdo_translate.modes import load_modes; d=load_modes(Path('config/modes.json')).defaults; print(d.recovery_max_rounds, d.recovery_backoff_seconds, d.recovery_min_rows, d.model_wait_max)"` → `5 30 1 4`.
-- [ ] Run `uv run bdo gate types` → exit code 0.
+- [x] Run `uv run python -c "from pathlib import Path; from bdo_translate.modes import load_modes; d=load_modes(Path('config/modes.json')).defaults; print(d.recovery_max_rounds, d.recovery_backoff_seconds, d.recovery_min_rows, d.model_wait_max)"` → `5 30 1 4`.
+- [x] Run `uv run bdo gate types` → exit code 0.
 
 **Done when:** both config and schema expose the four limits and loading succeeds.
 
 **If it fails:** Pydantic reports an extra field or invalid bound — align the key names exactly; do not remove `extra="forbid"`.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: `load_modes` друкує `5 30 1 4`; `uv run bdo gate types` → код 0.
 
 #### Step 3.2 — Add deterministic batch halving
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 3.1
 - **Files:** `src/bdo_translate/pipeline/recovery.py`
 - **Why:** розмір пачки має зменшуватися передбачувано, а не залежати від випадкового вибору власника.
 
 **Do:**
-- [ ] Add to `pipeline/recovery.py`:
+- [x] Add to `pipeline/recovery.py`:
 ```python
 def recovery_batch_size(rows_per_batch: int, min_rows: int) -> int:
     """Зменшує пачку вдвічі, не опускаючись нижче recovery-мінімуму."""
@@ -286,88 +286,88 @@ def recovery_batch_size(rows_per_batch: int, min_rows: int) -> int:
         return min_rows
     return max(min_rows, rows_per_batch // 2)
 ```
-- [ ] Do not import `Runner` or `RunGoal` into `recovery.py`.
+- [x] Do not import `Runner` or `RunGoal` into `recovery.py`.
 
 **Verify:**
-- [ ] Run `uv run python -c "from bdo_translate.pipeline.recovery import recovery_batch_size; print([recovery_batch_size(n, 1) for n in (50, 25, 12, 6, 3, 1)])"` → `[25, 12, 6, 3, 1, 1]`.
-- [ ] Run `uv run bdo gate lint` → exit code 0.
+- [x] Run `uv run python -c "from bdo_translate.pipeline.recovery import recovery_batch_size; print([recovery_batch_size(n, 1) for n in (50, 25, 12, 6, 3, 1)])"` → `[25, 12, 6, 3, 1, 1]`.
+- [x] Run `uv run bdo gate lint` → exit code 0.
 
 **Done when:** the helper has the exact sequence and no import cycle.
 
 **If it fails:** Python reports `ModuleNotFoundError` — check the package path; do not change the helper contract.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: послідовність `[25, 12, 6, 3, 1, 1]`; `gate lint` → код 0.
 
 #### Step 3.3 — Salvage schema-valid items from partial model answers
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 3.2
 - **Files:** `src/bdo_translate/model/caller.py`
 - **Why:** `truncated` зараз відкидає навіть ті items, які модель уже повернула повністю, і змушує перекладати їх повторно.
 
 **Do:**
-- [ ] Add `salvaged: bool = False` as the last field of `CallOutcome` with a default.
-- [ ] In `_execute`, when `failure.failure` is one of `TRUNCATED`, `STREAM_INCOMPLETE`, `TIMEOUT` and `reply.content.strip()` is non-empty, attempt `parse_json(reply.content)` and `unwrap_items(parsed)`.
-- [ ] Extract `item_schema = schema.get("properties", {}).get("items", {}).get("items")`; validate each candidate item separately with `Draft202012Validator(item_schema)`, keep only items with a non-empty unique `id`, and preserve their original order.
-- [ ] If at least one item validates, store `json_salvaged=True` on the `Call` record while keeping the transport failure text in the record, then return `CallOutcome(..., ok=True, items=valid_items, salvaged=True)`. Do not write this partial result to the domain layer here; existing stage callers route missing items through `missing_item`/`deferred`.
-- [ ] If no item validates, keep the original failure and do not raise a new exception.
+- [x] Add `salvaged: bool = False` as the last field of `CallOutcome` with a default.
+- [x] In `_execute`, when `failure.failure` is one of `TRUNCATED`, `STREAM_INCOMPLETE`, `TIMEOUT` and `reply.content.strip()` is non-empty, attempt `parse_json(reply.content)` and `unwrap_items(parsed)`.
+- [x] Extract `item_schema = schema.get("properties", {}).get("items", {}).get("items")`; validate each candidate item separately with `Draft202012Validator(item_schema)`, keep only items with a non-empty unique `id`, and preserve their original order.
+- [x] If at least one item validates, store `json_salvaged=True` on the `Call` record while keeping the transport failure text in the record, then return `CallOutcome(..., ok=True, items=valid_items, salvaged=True)`. Do not write this partial result to the domain layer here; existing stage callers route missing items through `missing_item`/`deferred`.
+- [x] If no item validates, keep the original failure and do not raise a new exception.
 
 **Verify:**
-- [ ] Run `rg -n "salvaged|json_salvaged|Draft202012Validator" src/bdo_translate/model/caller.py` → hits for all three.
-- [ ] Run `uv run bdo gate` → exit code 0.
+- [x] Run `rg -n "salvaged|json_salvaged|Draft202012Validator" src/bdo_translate/model/caller.py` → hits for all three.
+- [x] Run `uv run bdo gate` → exit code 0.
 
 **Done when:** partial valid items are returned and any invalid item is ignored without causing a false success write.
 
 **If it fails:** `parse_json` raises `ModelCallError` — catch it and fall back to the original transport failure; do not accept unvalidated items.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: перевірено на синтетиці: обрізана відповідь зберігає 2 валідні items і відкидає третій, дублікат і невалідний type ігноруються, сміття дає порожній список. Для схеми термінології (без поля `id`) ключем унікальності є `canonical_source`, для alias-схем — `id`; кожен item проходить `Draft202012Validator`.
 
 #### Step 3.4 — Bound WAITABLE retries from the runner override
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 3.3
 - **Files:** `src/bdo_translate/pipeline/runner.py`
 - **Why:** `WAITABLE` зараз крутиться без `max_waits`, якщо override його не задає, тож один виклик може висіти годинами.
 
 **Do:**
-- [ ] In `Runner._role_override`, pass `max_waits=self.services.modes().defaults.model_wait_max` to `Override`.
-- [ ] Keep the existing override fields `provider`, `model`, `think`, `effort` and `resolved_thinking` unchanged.
-- [ ] Do not change `WAIT_BASE_SECONDS`, `WAIT_CAP_SECONDS` or `wait_seconds` in `caller.py`.
+- [x] In `Runner._role_override`, pass `max_waits=self.services.modes().defaults.model_wait_max` to `Override`.
+- [x] Keep the existing override fields `provider`, `model`, `think`, `effort` and `resolved_thinking` unchanged.
+- [x] Do not change `WAIT_BASE_SECONDS`, `WAIT_CAP_SECONDS` or `wait_seconds` in `caller.py`.
 
 **Verify:**
-- [ ] Run `rg -n "max_waits=.*model_wait_max" src/bdo_translate/pipeline/runner.py` → one hit.
-- [ ] Run `uv run bdo gate types` → exit code 0.
+- [x] Run `rg -n "max_waits=.*model_wait_max" src/bdo_translate/pipeline/runner.py` → one hit.
+- [x] Run `uv run bdo gate types` → exit code 0.
 
 **Done when:** every role override has a finite wait budget.
 
 **If it fails:** `Override` rejects the argument — check `model.caller.Override` and use its exact field name; otherwise set `blocked`.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: `rg` повертає один рядок; `uv run bdo gate types` → код 0.
 
 #### Step 3.5 — Checkpoint: phase 3 is green
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** all previous steps of phase 3
 - **Files:** none (read-only)
 - **Why:** кожна фаза має закінчуватися перевірочним станом.
 
 **Do:**
-- [ ] Run `uv run bdo gate`.
-- [ ] Run `uv run python -c "from bdo_translate.pipeline.recovery import recovery_batch_size; print(recovery_batch_size(50, 1))"`.
+- [x] Run `uv run bdo gate`.
+- [x] Run `uv run python -c "from bdo_translate.pipeline.recovery import recovery_batch_size; print(recovery_batch_size(50, 1))"`.
 
 **Verify:**
-- [ ] `uv run bdo gate` → exit code 0.
-- [ ] The helper prints `25`; phase 3 acceptance criteria hold.
+- [x] `uv run bdo gate` → exit code 0.
+- [x] The helper prints `25`; phase 3 acceptance criteria hold.
 
 **Done when:** phase 3 is green and safe to stop at.
 
 **If it fails:** find the step that introduced the failure, fix only within phase 3 scope, otherwise set `blocked`.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: `uv run bdo gate` → exit 0, `GATE GREEN`; `recovery_batch_size(50, 1)` → `25`.
 
 ---
 
@@ -851,3 +851,4 @@ def recovery_batch_size(rows_per_batch: int, min_rows: int) -> int:
 | 2026-12-22 | 1.1 | done | статус P66 in-progress, базовий коміт 8e7e879 |
 | 2026-12-22 | 1.2 | done | baseline gate GREEN, версія 1.51.27, черга deferred зафіксована |
 | 2026-12-22 | 2.1–2.5 | done | scoped deferred (schema 4), єдина класифікація причин, відкладення на тимчасових API-помилках, gate GREEN |
+| 2026-12-22 | 3.1–3.5 | done | ліміти recovery у конфігурації, дроблення пачки, salvage валідних items, max_waits; gate GREEN |

@@ -332,6 +332,7 @@ class Runner:
             think=resolved.think,
             effort=resolved.effort,
             resolved_thinking=True,
+            max_waits=self.services.modes().defaults.model_wait_max,
         )
 
     async def start(self, goal: RunGoal) -> str:
