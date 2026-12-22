@@ -20,6 +20,7 @@ from bdo_translate.errors import ApiError, BdoError, StateError
 from bdo_translate.logging_setup import redact
 from bdo_translate.model.roles import active_model
 from bdo_translate.model.usage import read_usage
+from bdo_translate.pipeline.runner import RunGoal
 from bdo_translate.services import Services
 from bdo_translate.settings import Settings
 from bdo_translate.web.labels import label, pluralize, readable_json, thousands
@@ -33,6 +34,37 @@ _ALLOWED_FETCH_SITES = ("same-origin", "none")
 _LOGGER = logging.getLogger("bdo.web")
 _REPOSITORY = Path(__file__).resolve().parents[3]
 type NextHandler = Callable[[Request], Awaitable[Response]]
+
+
+async def resume_interrupted_auto_runs(state: WebState) -> None:
+    """Продовжує перерваний автопрогін лише для dry-run або DEV після рестарту."""
+    repo = state.services.repo()
+    running = [item for item in repo.sessions(limit=50) if item.status == "running"]
+    repo.interrupt_running()
+    for session in running:
+        try:
+            data = json.loads(session.goal_json)
+            goal = RunGoal(**data) if isinstance(data, dict) else None
+        except (TypeError, ValueError, json.JSONDecodeError):
+            goal = None
+        if goal is None or not goal.auto_recover:
+            continue
+        if not (goal.dry_run or session.env == "DEV"):
+            continue
+        if repo.get_run_checkpoint(session.id) is None:
+            continue
+        if not state.runner.can_resume(session.id):
+            continue
+        try:
+            await state.runner.resume(session.id)
+        except StateError as error:
+            _LOGGER.warning("auto resume skipped: %s", error)
+            continue
+        _LOGGER.info(
+            "auto resume: продовжено перервану сесію",
+            extra={"session_id": session.id, "recovery_round": goal.recovery_round},
+        )
+        return
 
 
 def disk_version() -> str | None:
@@ -110,7 +142,7 @@ def create_app(settings: Settings) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         try:
-            services.repo().interrupt_running()
+            await resume_interrupted_auto_runs(state)
             yield
         finally:
             await services.aclose()

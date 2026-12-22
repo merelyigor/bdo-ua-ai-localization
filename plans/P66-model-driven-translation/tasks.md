@@ -381,158 +381,158 @@ def recovery_batch_size(rows_per_batch: int, min_rows: int) -> int:
 
 #### Step 4.1 — Extend RunGoal and start/retry wiring
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 3.5
 - **Files:** `src/bdo_translate/pipeline/runner.py`, `src/bdo_translate/web/screens/start.py`, `src/bdo_translate/web/screens/run.py`
 - **Why:** без полів `auto_recover`, `recovery_round`, `parent_session_id` і знімка моделі не можна побудувати детермінований ланцюг відновлення.
 
 **Do:**
-- [ ] Add to `RunGoal` after `include_deferred`: `auto_recover: bool = False`, `recovery_round: int = 0`, `parent_session_id: str | None = None`, `model_provider: str | None = None`, `model_name: str | None = None`.
-- [ ] In `web/screens/start.py::run_start`, read `active_model(repo, roles)`, pass `auto_recover=include_deferred`, `model_provider=provider`, `model_name=model` into `RunGoal`; keep `include_deferred` as before.
-- [ ] In `web/screens/run.py::run_retry_deferred`, copy the source goal, set `auto_recover=True`, `recovery_round=0`, `parent_session_id=session.id`, and fill missing `model_provider`/`model_name` from `active_model(repo, roles)`.
-- [ ] In `web/screens/run.py::_retryable_session`, allow a finished session with `stop_reason == "recovery_limit_reached"` in addition to `"вибірка порожня"`, so the owner can continue after the automatic limit.
-- [ ] In `Runner._role_override`, use the goal snapshot (`model_provider`, `model_name`) when present; otherwise fall back to `active_model` for old sessions. Store the active goal on the runner for the lifetime of the task.
-- [ ] Reject invalid negative `recovery_round` in `Runner.start` with `StateError(reason="invalid_goal")`.
+- [x] Add to `RunGoal` after `include_deferred`: `auto_recover: bool = False`, `recovery_round: int = 0`, `parent_session_id: str | None = None`, `model_provider: str | None = None`, `model_name: str | None = None`.
+- [x] In `web/screens/start.py::run_start`, read `active_model(repo, roles)`, pass `auto_recover=include_deferred`, `model_provider=provider`, `model_name=model` into `RunGoal`; keep `include_deferred` as before.
+- [x] In `web/screens/run.py::run_retry_deferred`, copy the source goal, set `auto_recover=True`, `recovery_round=0`, `parent_session_id=session.id`, and fill missing `model_provider`/`model_name` from `active_model(repo, roles)`.
+- [x] In `web/screens/run.py::_retryable_session`, allow a finished session with `stop_reason == "recovery_limit_reached"` in addition to `"вибірка порожня"`, so the owner can continue after the automatic limit.
+- [x] In `Runner._role_override`, use the goal snapshot (`model_provider`, `model_name`) when present; otherwise fall back to `active_model` for old sessions. Store the active goal on the runner for the lifetime of the task.
+- [x] Reject invalid negative `recovery_round` in `Runner.start` with `StateError(reason="invalid_goal")`.
 
 **Verify:**
-- [ ] Run `rg -n "auto_recover|recovery_round|parent_session_id|model_provider|model_name" src/bdo_translate/pipeline/runner.py src/bdo_translate/web/screens/start.py src/bdo_translate/web/screens/run.py` → hits in all three files.
-- [ ] Run `uv run bdo gate types` → exit code 0.
+- [x] Run `rg -n "auto_recover|recovery_round|parent_session_id|model_provider|model_name" src/bdo_translate/pipeline/runner.py src/bdo_translate/web/screens/start.py src/bdo_translate/web/screens/run.py` → hits in all three files.
+- [x] Run `uv run bdo gate types` → exit code 0.
 
 **Done when:** new sessions persist the auto-recovery policy and model snapshot, and old sessions still start.
 
 **If it fails:** an old `goal_json` lacks new fields — defaults in `RunGoal` must keep backward compatibility; do not add a required field.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: додано знімок моделі в ціль і `check_models(provider, model)` у `pipeline/preflight.py`, щоб перевірка перед пачкою й `_role_override` використовували ту саму модель сесії; перевірено: `_role_override` зі знімком повертає `go hy4-flash-free`, `max_waits=4`, від'ємний `recovery_round` дає `invalid_goal`.
 
 #### Step 4.2 — Save a checkpoint after every stable step and resume any non-terminal state
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 4.1
 - **Files:** `src/bdo_translate/pipeline/runner.py`
 - **Why:** зараз checkpoint пишеться лише на паузі, тож аварійний вихід під час worker/QA/repair/judge/names втрачає прогрес і змушує починати пачку заново.
 
 **Do:**
-- [ ] Add a private `Runner._save_checkpoint(ctx, seq, next_step)` helper that writes `RunCheckpoint` with the existing `judge_destinations`, `proposals` and `terminology_hints` payload.
-- [ ] In `_run`, call `_save_checkpoint(ctx, seq, step_index + 1)` after every successfully completed step and before the pause check; keep the aclosing `delete_run_checkpoint` for terminal session states.
-- [ ] In `can_resume` and `_resume`, allow `interrupted` when the latest batch has a matching checkpoint and its state is `paused` or any non-terminal state from `pipeline/states.py`; keep `failed_terminal` non-resumable.
-- [ ] When a checkpoint exists, use its `next_step`; when it does not, keep the current `_PREVIOUS_STATE_NEXT_STEP` fallback.
-- [ ] In `_finish_session`, keep the checkpoint for `paused` and `interrupted` sessions; delete it for `finished`, `stopped` and non-resumable `failed` sessions.
-- [ ] Do not change `Runner.start`, `Runner.resume` or `Runner.current` public signatures.
+- [x] Add a private `Runner._save_checkpoint(ctx, seq, next_step)` helper that writes `RunCheckpoint` with the existing `judge_destinations`, `proposals` and `terminology_hints` payload.
+- [x] In `_run`, call `_save_checkpoint(ctx, seq, step_index + 1)` after every successfully completed step and before the pause check; keep the aclosing `delete_run_checkpoint` for terminal session states.
+- [x] In `can_resume` and `_resume`, allow `interrupted` when the latest batch has a matching checkpoint and its state is `paused` or any non-terminal state from `pipeline/states.py`; keep `failed_terminal` non-resumable.
+- [x] When a checkpoint exists, use its `next_step`; when it does not, keep the current `_PREVIOUS_STATE_NEXT_STEP` fallback.
+- [x] In `_finish_session`, keep the checkpoint for `paused` and `interrupted` sessions; delete it for `finished`, `stopped` and non-resumable `failed` sessions.
+- [x] Do not change `Runner.start`, `Runner.resume` or `Runner.current` public signatures.
 
 **Verify:**
-- [ ] Run `rg -n "_save_checkpoint|step_index \+ 1" src/bdo_translate/pipeline/runner.py` → helper and per-step call are present.
-- [ ] Run `rg -n "BatchState.worker_done.value|BatchState.qa_done.value" src/bdo_translate/pipeline/runner.py` → resumable-state logic no longer restricts interrupted to only two terminal-like states.
-- [ ] Run `uv run bdo gate` → exit code 0.
+- [x] Run `rg -n "_save_checkpoint|step_index \+ 1" src/bdo_translate/pipeline/runner.py` → helper and per-step call are present.
+- [x] Run `rg -n "BatchState.worker_done.value|BatchState.qa_done.value" src/bdo_translate/pipeline/runner.py` → resumable-state logic no longer restricts interrupted to only two terminal-like states.
+- [x] Run `uv run bdo gate` → exit code 0.
 
 **Done when:** a checkpoint exists after every stable step and an interrupted session at any non-terminal state can continue.
 
 **If it fails:** a resumed batch has lost context — add only missing fields to `ctx_json` with defaults; do not drop guard validation.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: checkpoint пишеться після кожного кроку до перевірки паузи; `interrupted` зі співпадаючим checkpoint дозволено в будь-якому нетермінальному стані, `failed_terminal` — ні; `_finish_session` видаляє checkpoint для всіх статусів, крім `paused`/`interrupted`.
 
 #### Step 4.3 — Build bounded recovery decisions from the live queue
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 4.2
 - **Files:** `src/bdo_translate/pipeline/recovery.py`
 - **Why:** фіксований `RunGoal.batches` не знає, скільки придатних рядків лишилось після відмов і нових даних.
 
 **Do:**
-- [ ] Add a `RecoveryDecision` dataclass with `round: int`, `rows_per_batch: int`, `batches: int`, `retry_deferred: bool`, `include_deferred: bool`.
-- [ ] Add `async def remaining_for_recovery(services, session, goal) -> tuple[int, int]`: return `(retryable_deferred, remaining_new)`; count auto-retryable deferred through `repo.deferred_for_mode(session.env, session.mode)` and `auto_retryable_reason`; for active-patch `include_deferred` also read `active_patch_snapshot_id` and `missing_total(api, str(snapshot_id), "machine", exclude_proposed=True)`. If the snapshot is unknown, return `(retryable_deferred, 0)` and do not invent a number.
-- [ ] Add `async def build_recovery_decision(services, session, goal) -> RecoveryDecision | None` returning `None` when `not goal.auto_recover`, when neither `goal.retry_deferred` nor the allowed active-patch `goal.include_deferred` applies, when `goal.recovery_round >= defaults.recovery_max_rounds`, when the session env differs from the active settings env, when the stop reason is `daily_row_quota_exceeded`, or when no auto-retryable row remains.
-- [ ] For `goal.include_deferred`, set the next total as `max(retryable_deferred, remaining_new)` and calculate `batches = max(1, ceil(total / rows_per_batch))`; for manual `goal.retry_deferred`, use only `retryable_deferred`.
-- [ ] Keep `retry_deferred=True`/`include_deferred=False` for manual retries; keep `include_deferred=True`/`retry_deferred=False` for the translate-all flow.
-- [ ] Compute `rows_per_batch = recovery_batch_size(goal.rows_per_batch, defaults.recovery_min_rows)`.
+- [x] Add a `RecoveryDecision` dataclass with `round: int`, `rows_per_batch: int`, `batches: int`, `retry_deferred: bool`, `include_deferred: bool`.
+- [x] Add `async def remaining_for_recovery(services, session, goal) -> tuple[int, int]`: return `(retryable_deferred, remaining_new)`; count auto-retryable deferred through `repo.deferred_for_mode(session.env, session.mode)` and `auto_retryable_reason`; for active-patch `include_deferred` also read `active_patch_snapshot_id` and `missing_total(api, str(snapshot_id), "machine", exclude_proposed=True)`. If the snapshot is unknown, return `(retryable_deferred, 0)` and do not invent a number.
+- [x] Add `async def build_recovery_decision(services, session, goal) -> RecoveryDecision | None` returning `None` when `not goal.auto_recover`, when neither `goal.retry_deferred` nor the allowed active-patch `goal.include_deferred` applies, when `goal.recovery_round >= defaults.recovery_max_rounds`, when the session env differs from the active settings env, when the stop reason is `daily_row_quota_exceeded`, or when no auto-retryable row remains.
+- [x] For `goal.include_deferred`, set the next total as `max(retryable_deferred, remaining_new)` and calculate `batches = max(1, ceil(total / rows_per_batch))`; for manual `goal.retry_deferred`, use only `retryable_deferred`.
+- [x] Keep `retry_deferred=True`/`include_deferred=False` for manual retries; keep `include_deferred=True`/`retry_deferred=False` for the translate-all flow.
+- [x] Compute `rows_per_batch = recovery_batch_size(goal.rows_per_batch, defaults.recovery_min_rows)`.
 
 **Verify:**
-- [ ] Run `rg -n "class RecoveryDecision|def remaining_for_recovery|def build_recovery_decision" src/bdo_translate/pipeline/recovery.py` → all three symbols exist.
-- [ ] Run `uv run python -c "from bdo_translate.pipeline.recovery import RecoveryDecision, recovery_batch_size; print(RecoveryDecision, recovery_batch_size(50, 1))"` → imports successfully and prints `25`.
-- [ ] Run `uv run bdo gate types` → exit code 0.
+- [x] Run `rg -n "class RecoveryDecision|def remaining_for_recovery|def build_recovery_decision" src/bdo_translate/pipeline/recovery.py` → all three symbols exist.
+- [x] Run `uv run python -c "from bdo_translate.pipeline.recovery import RecoveryDecision, recovery_batch_size; print(RecoveryDecision, recovery_batch_size(50, 1))"` → imports successfully and prints `25`.
+- [x] Run `uv run bdo gate types` → exit code 0.
 
 **Done when:** recovery decisions are bounded, environment-safe and based on live counts.
 
 **If it fails:** API count fails — do not silently treat it as zero; return no auto-decision and let the session show an actionable diagnostic.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: функціональний чек на тимчасовій БД з підміненими API-лічильниками: `include_deferred` дає `RecoveryDecision(round=1, rows_per_batch=25, batches=4)` для 20 deferred і 80 нових; ручний `retry_deferred` — `round=1, rows_per_batch=25, batches=1, retry_deferred=True`; ліміт раундів, квота, інший env і `auto_recover=False` дають `None`. Додано `critical_stop` для конфігураційних відмов (`model_locked`, `missing_model`, `provider_key_missing`, `unknown_provider`), щоб цикл не крутився даремно.
 
 #### Step 4.4 — Run the recovery chain inside the single Runner task
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 4.3
 - **Files:** `src/bdo_translate/pipeline/runner.py`, `src/bdo_translate/web/app.py`
 - **Why:** власник не має натискати «повторити відкладені» після кожної зламаної пачки.
 
 **Do:**
-- [ ] Factor the current session body into a private `_run_once(goal, session, resume_state=None)` that returns after finishing or stopping one session; keep all public methods and event names unchanged.
-- [ ] In `_run_once`, when `goal.auto_recover` is true and a retryable `ModelCallError` has deferred a batch, finish that session with status `failed` and a typed stop reason instead of spending another same-size batch; the sequence loop will create the smaller next round.
-- [ ] Add a private `_run_auto_sequence(goal, session, resume_state=None)` loop invoked by `_run`: after `_run_once` finishes, stop when `_stop_requested` is true, when the session is `paused`/`stopped`, or when `build_recovery_decision` returns `None`.
-- [ ] For a non-null decision, wait `recovery_backoff_seconds` in small checks so a stop request interrupts the wait, then create a new `RunSession` with the same `mode`, `env`, `dry_run`, patch/category/generation fields and the decision fields; set `parent_session_id=session.id` and `recovery_round=decision.round`.
-- [ ] Publish existing WebSocket/SSE events; keep `self._session_id` pointed at the newest session so `/run` follows the chain.
-- [ ] On reaching `recovery_max_rounds` with rows still pending, finish with `stop_reason="recovery_limit_reached"`; do not spin or pretend the queue is empty.
-- [ ] On `daily_row_quota_exceeded`, do not schedule another round; leave `stop_reason` and let `/run` show the reset time from `/me` or usage.
-- [ ] In `web/app.py` startup, after `repo.interrupt_running()`, resume an interrupted session with a valid checkpoint only when `goal.auto_recover` is true and either `goal.dry_run` is true or the session env is `DEV`; leave a PROD write interrupted for an explicit owner «продовжити» click. Call the existing `Runner.resume` once per matching session and record the decision in the log.
+- [x] Factor the current session body into a private `_run_once(goal, session, resume_state=None)` that returns after finishing or stopping one session; keep all public methods and event names unchanged.
+- [x] In `_run_once`, when `goal.auto_recover` is true and a retryable `ModelCallError` has deferred a batch, finish that session with status `failed` and a typed stop reason instead of spending another same-size batch; the sequence loop will create the smaller next round.
+- [x] Add a private `_run_auto_sequence(goal, session, resume_state=None)` loop invoked by `_run`: after `_run_once` finishes, stop when `_stop_requested` is true, when the session is `paused`/`stopped`, or when `build_recovery_decision` returns `None`.
+- [x] For a non-null decision, wait `recovery_backoff_seconds` in small checks so a stop request interrupts the wait, then create a new `RunSession` with the same `mode`, `env`, `dry_run`, patch/category/generation fields and the decision fields; set `parent_session_id=session.id` and `recovery_round=decision.round`.
+- [x] Publish existing WebSocket/SSE events; keep `self._session_id` pointed at the newest session so `/run` follows the chain.
+- [x] On reaching `recovery_max_rounds` with rows still pending, finish with `stop_reason="recovery_limit_reached"`; do not spin or pretend the queue is empty.
+- [x] On `daily_row_quota_exceeded`, do not schedule another round; leave `stop_reason` and let `/run` show the reset time from `/me` or usage.
+- [x] In `web/app.py` startup, after `repo.interrupt_running()`, resume an interrupted session with a valid checkpoint only when `goal.auto_recover` is true and either `goal.dry_run` is true or the session env is `DEV`; leave a PROD write interrupted for an explicit owner «продовжити» click. Call the existing `Runner.resume` once per matching session and record the decision in the log.
 
 **Verify:**
-- [ ] Run `rg -n "def _run_once|def _run_auto_sequence|recovery_limit_reached|recovery_backoff_seconds" src/bdo_translate/pipeline/runner.py` → all identifiers present; `rg -n "auto_recover|resume" src/bdo_translate/web/app.py` → startup resume branch present.
-- [ ] Run `rg -n "auto_recover" src/bdo_translate/pipeline/runner.py` → used by sequence control, not only serialized in a goal.
-- [ ] Run `uv run bdo gate` → exit code 0.
+- [x] Run `rg -n "def _run_once|def _run_auto_sequence|recovery_limit_reached|recovery_backoff_seconds" src/bdo_translate/pipeline/runner.py` → all identifiers present; `rg -n "auto_recover|resume" src/bdo_translate/web/app.py` → startup resume branch present.
+- [x] Run `rg -n "auto_recover" src/bdo_translate/pipeline/runner.py` → used by sequence control, not only serialized in a goal.
+- [x] Run `uv run bdo gate` → exit code 0.
 
 **Done when:** one Runner task can create and finish multiple recovery sessions until the bounded stop.
 
 **If it fails:** nested `asyncio.create_task` appears — keep the chain inside the single existing task; do not spawn a second runner task.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: `_run` тепер делегує `_run_auto_sequence`, який викликає `_run_once` й створює наступні сесії через `_open_recovery_session`; під час backoff стоп перериває очікування; `resume_interrupted_auto_runs` у `web/app.py` піднімає лише `dry-run` або DEV з валідним checkpoint. Перевірено: `_open_recovery_session` створює сесію з `recovery_round=1`, `parent_session_id`, 25 рядків/пачка, 4 пачки та збереженим знімком моделі.
 
 #### Step 4.5 — Preserve progress on late-stage failures
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** Step 4.4
 - **Files:** `src/bdo_translate/pipeline/runner.py`
 - **Why:** збій QA, repair, judge або names зараз відкладає всю пачку, хоча worker уже створив готові тексти й ці рядки не треба перекладати повторно.
 
 **Do:**
-- [ ] In the runner's step executor, inspect `current_role`; when it is `translation-qa`, `translation-repair`, `translation-judge` or `translation-names`, catch the first `ModelCallError` while the same `ctx` still holds earlier step results; log `retryable_step_failure`, wait `recovery_backoff_seconds`, and call the same step once more after the backoff with the same `ctx` and `ctx.model_override`.
-- [ ] If that second call fails, let the existing `ROW_FAILURES` branch defer the batch and let the next round use the smaller batch; do not loop more than once per step in the same batch.
-- [ ] If the server interrupts during the backoff or retry, the checkpoint saved after the previous step resumes from the failed step, so `candidate_text`, `verdicts` and earlier-stage work stay in SQLite.
-- [ ] Do not suppress the final failure when `recovery_max_rounds` is reached.
+- [x] In the runner's step executor, inspect `current_role`; when it is `translation-qa`, `translation-repair`, `translation-judge` or `translation-names`, catch the first `ModelCallError` while the same `ctx` still holds earlier step results; log `retryable_step_failure`, wait `recovery_backoff_seconds`, and call the same step once more after the backoff with the same `ctx` and `ctx.model_override`.
+- [x] If that second call fails, let the existing `ROW_FAILURES` branch defer the batch and let the next round use the smaller batch; do not loop more than once per step in the same batch.
+- [x] If the server interrupts during the backoff or retry, the checkpoint saved after the previous step resumes from the failed step, so `candidate_text`, `verdicts` and earlier-stage work stay in SQLite.
+- [x] Do not suppress the final failure when `recovery_max_rounds` is reached.
 
 **Verify:**
-- [ ] Run `rg -n "retryable_step_failure|recovery_backoff_seconds|current_role" src/bdo_translate/pipeline/runner.py` → branch exists and names the four late roles.
-- [ ] Run `uv run bdo gate` → exit code 0.
+- [x] Run `rg -n "retryable_step_failure|recovery_backoff_seconds|current_role" src/bdo_translate/pipeline/runner.py` → branch exists and names the four late roles.
+- [x] Run `uv run bdo gate` → exit code 0.
 
 **Done when:** a first late-stage failure resumes from the checkpoint without re-fetching or re-translating the same rows.
 
 **If it fails:** the batch state or checkpoint does not match — do not force a transition; mark `blocked` with the state and reason.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: `_LATE_RETRY_ROLES` містить `translation-qa`, `translation-repair`, `translation-judge`, `translation-names`; перший retryable `ModelCallError` логується як `retryable_step_failure`, чекає backoff (переривається стопом) і повторює той самий крок із тим самим `ctx` один раз; другий збій іде в наявну гілку `ROW_FAILURES`/`deferred` без приховування.
 
 #### Step 4.6 — Checkpoint: phase 4 is green
 
-- **Status:** pending
+- **Status:** done
 - **Depends on:** all previous steps of phase 4
 - **Files:** none (read-only)
 - **Why:** ланцюг автовідновлення має бути безпечним у точці зупинки.
 
 **Do:**
-- [ ] Run `uv run bdo gate`.
-- [ ] Run `rg -n "auto_recover|recovery_limit_reached|retryable_step_failure" src/bdo_translate/pipeline/runner.py src/bdo_translate/pipeline/recovery.py`.
+- [x] Run `uv run bdo gate`.
+- [x] Run `rg -n "auto_recover|recovery_limit_reached|retryable_step_failure" src/bdo_translate/pipeline/runner.py src/bdo_translate/pipeline/recovery.py`.
 
 **Verify:**
-- [ ] `uv run bdo gate` → exit code 0.
-- [ ] Every acceptance criterion of phase 4 holds with evidence.
+- [x] `uv run bdo gate` → exit code 0.
+- [x] Every acceptance criterion of phase 4 holds with evidence.
 
 **Done when:** phase 4 is green and a partial run can be safely stopped.
 
 **If it fails:** fix only within phase 4 scope; if the failure crosses into schema or UI, set `blocked` and report the exact step.
 
 **Notes:**
-- (none yet)
+- 2026-12-22: `uv run bdo gate` → exit 0, `GATE GREEN`; усі ідентифікатори фаз присутні в `runner.py` і `recovery.py`.
 
 ---
 
@@ -852,3 +852,4 @@ def recovery_batch_size(rows_per_batch: int, min_rows: int) -> int:
 | 2026-12-22 | 1.2 | done | baseline gate GREEN, версія 1.51.27, черга deferred зафіксована |
 | 2026-12-22 | 2.1–2.5 | done | scoped deferred (schema 4), єдина класифікація причин, відкладення на тимчасових API-помилках, gate GREEN |
 | 2026-12-22 | 3.1–3.5 | done | ліміти recovery у конфігурації, дроблення пачки, salvage валідних items, max_waits; gate GREEN |
+| 2026-12-22 | 4.1–4.6 | done | автопослідовність раундів, checkpoint після кожного кроку, late-stage retry, auto-resume dry-run/DEV; gate GREEN |

@@ -40,6 +40,10 @@ from bdo_translate.pipeline.recovery import (
     QUOTA_DEFER_REASONS,
     RETRY_API_REASONS,
     RETRY_DEFER_REASONS,
+    RecoveryDecision,
+    auto_retryable_reason,
+    build_recovery_decision,
+    critical_stop,
 )
 from bdo_translate.pipeline.states import BatchState
 from bdo_translate.pipeline.steps import (
@@ -82,6 +86,9 @@ _PREVIOUS_STATE_NEXT_STEP = {
     BatchState.names_done.value: 9,
     BatchState.validated.value: 10,
 }
+_LATE_RETRY_ROLES = frozenset(
+    {"translation-qa", "translation-repair", "translation-judge", "translation-names"}
+)
 
 
 def _steps_for_goal(
@@ -215,6 +222,11 @@ class RunGoal:
     generation: str | None = None
     retry_deferred: bool = False
     include_deferred: bool = False
+    auto_recover: bool = False
+    recovery_round: int = 0
+    parent_session_id: str | None = None
+    model_provider: str | None = None
+    model_name: str | None = None
 
 
 class LiveCalls:
@@ -311,6 +323,7 @@ class Runner:
             | None
         ) = None
         self._snapshot_ids: dict[str, int | None] = {}
+        self._goal: RunGoal | None = None
         self.live_calls = LiveCalls()
 
     def _role_override(self, role: str) -> Override:
@@ -319,6 +332,8 @@ class Runner:
         role_spec = roles.role(role)
         repo = self.services.repo()
         provider, model = active_model(repo, roles)
+        if self._goal is not None and self._goal.model_provider and self._goal.model_name:
+            provider, model = self._goal.model_provider, self._goal.model_name
         resolved = resolve_thinking(
             repo.role_think(role),
             repo.model_capability(provider, model),
@@ -353,6 +368,8 @@ class Runner:
             goal.machine_client_version_lt
         ):
             raise StateError("Невідома версія програми", reason="invalid_goal")
+        if goal.recovery_round < 0:
+            raise StateError("Раунд відновлення не може бути від'ємним", reason="invalid_goal")
 
         if goal.generation is not None:
             generation_filter(goal.generation)
@@ -416,10 +433,10 @@ class Runner:
         checkpoint = repo.get_run_checkpoint(session_id)
         if checkpoint is not None and checkpoint.batch_id == batch.id:
             if session.status == "interrupted":
-                return batch.state in {
-                    BatchState.names_done.value,
-                    BatchState.validated.value,
-                    BatchState.paused.value,
+                return batch.state not in {
+                    BatchState.dry_run_done.value,
+                    BatchState.committed.value,
+                    BatchState.failed_terminal.value,
                 }
             return batch.state in {
                 BatchState.paused.value,
@@ -484,11 +501,18 @@ class Runner:
                     reason="resume_checkpoint_mismatch",
                 )
             if stored_session.status == "interrupted":
-                resumable_batch = batch.state in {
-                    BatchState.names_done.value,
-                    BatchState.validated.value,
-                    BatchState.paused.value,
-                }
+                if checkpoint is not None and checkpoint.batch_id == batch.id:
+                    resumable_batch = batch.state not in {
+                        BatchState.dry_run_done.value,
+                        BatchState.committed.value,
+                        BatchState.failed_terminal.value,
+                    }
+                else:
+                    resumable_batch = batch.state in {
+                        BatchState.names_done.value,
+                        BatchState.validated.value,
+                        BatchState.paused.value,
+                    }
             else:
                 resumable_batch = batch.state == BatchState.paused.value or (
                     checkpoint is not None
@@ -692,12 +716,149 @@ class Runner:
         ]
         | None = None,
     ) -> None:
+        try:
+            await self._run_auto_sequence(goal, session, resume_state=resume_state)
+        finally:
+            self._goal = None
+            self._batch_id = None
+
+    async def _run_auto_sequence(
+        self,
+        goal: RunGoal,
+        session: RunSession,
+        resume_state: tuple[
+            BatchContext,
+            list[tuple[str, str | None, Callable[[BatchContext], Awaitable[None]]]],
+            int,
+            int,
+        ]
+        | None = None,
+    ) -> None:
+        """Виконує сесію й обмежений ланцюг автоматичних раундів відновлення."""
+        current_goal = goal
+        current_session = session
+        current_state = resume_state
+        self._goal = current_goal
+        while True:
+            await self._run_once(current_goal, current_session, resume_state=current_state)
+            current_state = None
+            if self._stop_requested:
+                return
+            if current_session.status in {"paused", "stopped"}:
+                return
+            decision = await build_recovery_decision(self.services, current_session, current_goal)
+            if decision is None:
+                self._mark_recovery_limit(current_goal, current_session)
+                return
+            backoff = self.services.modes().defaults.recovery_backoff_seconds
+            if not await self._sleep_recovery(backoff):
+                return
+            current_goal, current_session = self._open_recovery_session(
+                current_goal, current_session, decision
+            )
+            self._goal = current_goal
+
+    async def _sleep_recovery(self, seconds: int) -> bool:
+        """Чекає паузу між раундами дрібними кроками; False, якщо надійшов стоп."""
+        remaining = max(0, seconds)
+        while remaining > 0:
+            if self._stop_requested:
+                return False
+            step = 1 if remaining > 1 else remaining
+            await asyncio.sleep(step)
+            remaining -= step
+        return not self._stop_requested
+
+    def _open_recovery_session(
+        self,
+        goal: RunGoal,
+        session: RunSession,
+        decision: RecoveryDecision,
+    ) -> tuple[RunGoal, RunSession]:
+        """Створює нову сесію наступного раунду відновлення з меншою пачкою."""
+        repo = self.services.repo()
+        next_goal = replace(
+            goal,
+            rows_per_batch=decision.rows_per_batch,
+            batches=decision.batches,
+            auto_recover=True,
+            recovery_round=decision.round,
+            parent_session_id=session.id,
+            retry_deferred=decision.retry_deferred,
+            include_deferred=decision.include_deferred,
+            mode=session.mode,
+            dry_run=session.dry_run,
+        )
+        started_at = clock.iso(clock.now())
+        session_id = clock.new_id(clock.now())
+        run_session = RunSession(
+            id=session_id,
+            started_at=started_at,
+            env=session.env,
+            mode=session.mode,
+            rows_per_batch=next_goal.rows_per_batch,
+            batches_planned=next_goal.batches,
+            dry_run=next_goal.dry_run,
+            status="running",
+            goal_json=json.dumps(asdict(next_goal), ensure_ascii=False),
+        )
+        repo.add_session(run_session)
+        self._session_id = session_id
+        self._batch_id = None
+        self._forgotten = False
+        self._publish(
+            "session_started",
+            session_id,
+            None,
+            {"mode": _mode_for_goal(self.services, next_goal).label},
+        )
+        logger.info(
+            "recovery round",
+            extra={
+                "session_id": session_id,
+                "batch_id": "",
+                "recovery_round": decision.round,
+                "rows": decision.rows_per_batch,
+            },
+        )
+        return next_goal, run_session
+
+    def _mark_recovery_limit(self, goal: RunGoal, session: RunSession) -> None:
+        """Позначає сесію зупиненою через вичерпання ліміту автоматичних раундів."""
+        if not goal.auto_recover:
+            return
+        defaults = self.services.modes().defaults
+        if goal.recovery_round < defaults.recovery_max_rounds:
+            return
+        stop_reason = session.stop_reason or ""
+        if "daily_row_quota_exceeded" in stop_reason or critical_stop(stop_reason):
+            return
+        repo = self.services.repo()
+        deferred = repo.deferred_for_mode(session.env, session.mode)
+        if not any(auto_retryable_reason(item.reason) for item in deferred):
+            return
+        session.stop_reason = "recovery_limit_reached"
+        repo.update_session(session)
+
+    async def _run_once(
+        self,
+        goal: RunGoal,
+        session: RunSession,
+        resume_state: tuple[
+            BatchContext,
+            list[tuple[str, str | None, Callable[[BatchContext], Awaitable[None]]]],
+            int,
+            int,
+        ]
+        | None = None,
+    ) -> None:
+        self._goal = goal
         repo = self.services.repo()
         mode = _mode_for_goal(self.services, goal)
         last_failure: tuple[str, FailureReason] | None = None
         consecutive_failures = 0
         try:
-            model_checks = await check_models(self.services)
+            model_checks = await check_models(self.services, goal.model_provider, goal.model_name)
             failed_model = next((item for item in model_checks if not item["ok"]), None)
             if failed_model is not None:
                 reason = (
@@ -770,7 +931,28 @@ class Runner:
                         }
                         self._publish("step_started", session.id, batch_id, {"step": step_name})
                         try:
-                            await step(ctx)
+                            try:
+                                await step(ctx)
+                            except ModelCallError as error:
+                                if (
+                                    current_role not in _LATE_RETRY_ROLES
+                                    or error.failure.value not in RETRY_DEFER_REASONS
+                                ):
+                                    raise
+                                logger.warning(
+                                    "retryable_step_failure",
+                                    extra={
+                                        "session_id": session.id,
+                                        "batch_id": batch_id,
+                                        "step": step_name,
+                                        "role": current_role,
+                                        "reason": error.failure.value,
+                                    },
+                                )
+                                backoff = self.services.modes().defaults.recovery_backoff_seconds
+                                if not await self._sleep_recovery(backoff):
+                                    raise
+                                await step(ctx)
                         finally:
                             self._finish_live_calls(session.id, batch_id)
                         if role is not None:
@@ -793,25 +975,9 @@ class Runner:
                         if session.status == "finished":
                             self._finish_session(session, "finished", session.stop_reason)
                             return
+                        self._save_checkpoint(ctx, seq, step_index + 1)
                         if self._pause_requested:
                             self._pause_batch(ctx)
-                            repo.save_run_checkpoint(
-                                RunCheckpoint(
-                                    session_id=session.id,
-                                    batch_id=batch.id,
-                                    seq=seq,
-                                    next_step=step_index + 1,
-                                    cursor_json=json.dumps(ctx.cursor, ensure_ascii=False),
-                                    ctx_json=json.dumps(
-                                        {
-                                            "judge_destinations": ctx.judge_destinations,
-                                            "proposals": ctx.proposals,
-                                            "terminology_hints": ctx.terminology_hints,
-                                        },
-                                        ensure_ascii=False,
-                                    ),
-                                )
-                            )
                             self._resume_state = (
                                 goal,
                                 session,
@@ -862,6 +1028,19 @@ class Runner:
                         batch_id,
                         {"role": role_name, "reason": error.failure.value},
                     )
+                    if goal.auto_recover:
+                        model_text = (
+                            f"{override.provider}/{override.model}"
+                            if override is not None and override.provider and override.model
+                            else ""
+                        )
+                        stop_reason = (
+                            f"{error.failure.value} · {role_name} · {model_text}"
+                            if model_text
+                            else error.failure.value
+                        )
+                        self._finish_session(session, "failed", stop_reason)
+                        return
                     failure_key = (role_name, error.failure)
                     if failure_key == last_failure:
                         consecutive_failures += 1
@@ -943,6 +1122,26 @@ class Runner:
             row.route_reason = reason
             repo.update_batch_row(row)
 
+    def _save_checkpoint(self, ctx: BatchContext, seq: int, next_step: int) -> None:
+        """Зберігає точку відновлення після сталого кроку пачки."""
+        self.services.repo().save_run_checkpoint(
+            RunCheckpoint(
+                session_id=ctx.session.id,
+                batch_id=ctx.batch.id,
+                seq=seq,
+                next_step=next_step,
+                cursor_json=json.dumps(ctx.cursor, ensure_ascii=False),
+                ctx_json=json.dumps(
+                    {
+                        "judge_destinations": ctx.judge_destinations,
+                        "proposals": ctx.proposals,
+                        "terminology_hints": ctx.terminology_hints,
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+        )
+
     def _append_resolve_rejections(self, ctx: BatchContext) -> None:
         """Зберігає на пачці кількість `invalid_request` відмов resolve."""
         if ctx.resolve_rejections == 0:
@@ -1002,7 +1201,7 @@ class Runner:
         session.finished_at = clock.iso(clock.now())
         session.stop_reason = reason
         self.services.repo().update_session(session)
-        if status != "paused":
+        if status not in {"paused", "interrupted"}:
             self.services.repo().delete_run_checkpoint(session.id)
         self._publish(
             "session_finished",

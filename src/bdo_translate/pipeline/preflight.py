@@ -21,11 +21,15 @@ class ModelCheck(TypedDict):
     reason: str
 
 
-def _role_models(services: Services) -> list[tuple[str, str, str]]:
+def _role_models(
+    services: Services,
+    provider: str | None = None,
+    model: str | None = None,
+) -> list[tuple[str, str, str]]:
     """Повертає одну пару моделі для перевірки перед першою пачкою."""
     roles = services.roles()
-    provider, model = active_model(services.repo(), roles)
-    return [("active-model", provider, model)]
+    active_provider, active_model_name = active_model(services.repo(), roles)
+    return [("active-model", provider or active_provider, model or active_model_name)]
 
 
 async def _catalog(services: Services, provider: str) -> tuple[list[str] | None, str]:
@@ -43,9 +47,13 @@ async def _catalog(services: Services, provider: str) -> tuple[list[str] | None,
     return models, ""
 
 
-async def check_models(services: Services) -> list[ModelCheck]:
+async def check_models(
+    services: Services,
+    provider: str | None = None,
+    model: str | None = None,
+) -> list[ModelCheck]:
     """Перевіряє моделі всіх робочих ролей, опитуючи кожне джерело один раз."""
-    role_models = _role_models(services)
+    role_models = _role_models(services, provider, model)
     catalogs: dict[str, tuple[list[str] | None, str]] = {}
     results: list[ModelCheck] = []
     for role, provider, model in role_models:

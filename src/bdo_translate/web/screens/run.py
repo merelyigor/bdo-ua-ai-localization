@@ -349,7 +349,8 @@ def _can_retry_deferred(session: RunSession, has_transient_deferred: bool, activ
 def _retryable_session(session: RunSession) -> bool:
     """Перевіряє, чи статус і причина сесії дозволяють ручний повтор."""
     return session.status == "failed" or (
-        session.status == "finished" and session.stop_reason == "вибірка порожня"
+        session.status == "finished"
+        and session.stop_reason in {"вибірка порожня", "recovery_limit_reached"}
     )
 
 
@@ -846,11 +847,18 @@ async def run_retry_deferred(state: WebState, form: FormData) -> ActionResult:
         raise StateError("Параметри джерельної сесії пошкоджені", reason="invalid_goal") from exc
     if not isinstance(goal_data, dict):
         raise StateError("Параметри джерельної сесії пошкоджені", reason="invalid_goal")
+    roles = state.services.roles()
+    active_provider, active_model_name = active_model(repo, roles)
     goal_data.update(
         mode=session.mode,
         retry_deferred=True,
         rows_per_batch=rows_per_batch,
         batches=max(1, (deferred_count + rows_per_batch - 1) // rows_per_batch),
+        auto_recover=True,
+        recovery_round=0,
+        parent_session_id=session.id,
+        model_provider=goal_data.get("model_provider") or active_provider,
+        model_name=goal_data.get("model_name") or active_model_name,
     )
     await state.runner.start(RunGoal(**goal_data))
     return {"redirect": "/run"}

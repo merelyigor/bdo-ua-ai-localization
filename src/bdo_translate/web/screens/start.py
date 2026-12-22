@@ -534,6 +534,8 @@ async def run_start(state: WebState, form: FormData) -> ActionResult:
         and category_field is None
     ):
         include_deferred = False
+    repo = state.services.repo()
+    provider, model = active_model(repo, state.services.roles())
     await state.runner.start(
         RunGoal(
             mode=mode,
@@ -547,6 +549,9 @@ async def run_start(state: WebState, form: FormData) -> ActionResult:
             machine_client_version_lt=machine_client_version_lt,
             generation=generation,
             include_deferred=include_deferred,
+            auto_recover=include_deferred,
+            model_provider=provider,
+            model_name=model,
         )
     )
     return {"redirect": "/run"}
