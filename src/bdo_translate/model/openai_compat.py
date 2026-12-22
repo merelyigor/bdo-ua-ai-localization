@@ -49,11 +49,19 @@ def _status_error(error: openai.APIStatusError) -> ModelCallError:
     if isinstance(error_body, dict):
         value = error_body.get("type", error_body.get("code", ""))
         error_type = value if isinstance(value, str) else ""
+    detail = str(error)
+    invalid_request = status == 400 and any(
+        marker in detail for marker in ("invalid_request_error", "unsupported_value")
+    )
 
     if status == 404:
         reason = FailureReason.MISSING_MODEL
     elif status == 429:
         reason = FailureReason.RATE_LIMITED
+    elif invalid_request:
+        # Провайдер може обгорнути 400 у type=server_error; це помилка параметра,
+        # а не тимчасова недоступність, тож не витрачаємо хвилини на WAITABLE-повтори.
+        reason = FailureReason.MODEL_ERROR
     elif status in {502, 503, 504} or error_type in UNAVAILABLE_TYPES:
         reason = FailureReason.UPSTREAM_UNAVAILABLE
     else:

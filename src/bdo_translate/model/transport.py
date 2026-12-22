@@ -56,9 +56,11 @@ class ModelCallError(TransportError):
         message: str = "",
         *,
         retry_after: float | None = None,
+        call_id: str = "",
     ) -> None:
         self.failure = reason
         self.retry_after = retry_after
+        self.call_id = call_id
         super().__init__(message or reason.value, reason=reason.value)
 
 

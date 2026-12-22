@@ -4,6 +4,7 @@
   "default_model": "space-bunny-free",
   "num_ctx": 131072,
   "timeout_seconds": 1500,
+  "fallback": { "enabled": false, "models": [] },
   "providers": {
     "ollama": { "transport": "ollama", "endpoint_env": "OLLAMA_ENDPOINT", "remote": false },
     "omlx": { "transport": "openai", "endpoint_env": "OMLX_ENDPOINT", "api_key_env": "OMLX_API_KEY", "remote": false },

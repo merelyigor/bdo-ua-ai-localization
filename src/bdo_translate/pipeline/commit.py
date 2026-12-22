@@ -153,6 +153,7 @@ def _mark_quarantine(ctx: BatchContext, row: Row, item: dict[str, Any], reason: 
     record.route = "quarantine"
     record.route_reason = reason
     ctx.services.repo().update_batch_row(record)
+    ctx.services.repo().remove_deferred(ctx.session.env, ctx.session.mode, row.identity_hash)
 
 
 def _record_rejection(ctx: BatchContext, row: Row, code: str | None, message: str | None) -> None:
@@ -171,6 +172,7 @@ def _record_rejection(ctx: BatchContext, row: Row, code: str | None, message: st
     record.route = "moderation"
     record.route_reason = code or "api_rejected"
     ctx.services.repo().update_batch_row(record)
+    ctx.services.repo().remove_deferred(ctx.session.env, ctx.session.mode, row.identity_hash)
 
 
 def _record_mechanical_rejection(ctx: BatchContext, row: Row, code: str, message: str) -> None:
@@ -189,6 +191,7 @@ def _record_mechanical_rejection(ctx: BatchContext, row: Row, code: str, message
     record.route = "moderation"
     record.route_reason = "mechanical_defect"
     ctx.services.repo().update_batch_row(record)
+    ctx.services.repo().remove_deferred(ctx.session.env, ctx.session.mode, row.identity_hash)
 
 
 async def _reject_open_proposal(ctx: BatchContext, row: Row, reason: str) -> str | None:

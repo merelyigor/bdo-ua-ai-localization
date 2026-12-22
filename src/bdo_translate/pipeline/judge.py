@@ -38,7 +38,7 @@ def _failure(outcome: CallOutcome) -> ModelCallError:
         failure = FailureReason(outcome.failure or "")
     except ValueError:
         failure = FailureReason.MODEL_ERROR
-    return ModelCallError(failure, outcome.message or failure.value)
+    return ModelCallError(failure, outcome.message or failure.value, call_id=outcome.call_id)
 
 
 async def step_judge(ctx: Any) -> None:

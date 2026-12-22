@@ -41,9 +41,10 @@ from bdo_translate.pipeline.recovery import (
     RETRY_API_REASONS,
     RETRY_DEFER_REASONS,
     RecoveryDecision,
-    auto_retryable_reason,
     build_recovery_decision,
     critical_stop,
+    reason_code,
+    session_auto_recovery_pending,
 )
 from bdo_translate.pipeline.states import BatchState
 from bdo_translate.pipeline.steps import (
@@ -334,6 +335,11 @@ class Runner:
         provider, model = active_model(repo, roles)
         if self._goal is not None and self._goal.model_provider and self._goal.model_name:
             provider, model = self._goal.model_provider, self._goal.model_name
+        fallback_models: tuple[str, ...] = ()
+        fallback = roles.fallback
+        if fallback.enabled and provider == fallback.provider and fallback.models:
+            ordered = repo.fallback_order(fallback.provider, fallback.models)
+            fallback_models = tuple(name for name in ordered if name != model)
         resolved = resolve_thinking(
             repo.role_think(role),
             repo.model_capability(provider, model),
@@ -348,6 +354,7 @@ class Runner:
             effort=resolved.effort,
             resolved_thinking=True,
             max_waits=self.services.modes().defaults.model_wait_max,
+            fallback_models=fallback_models,
         )
 
     async def start(self, goal: RunGoal) -> str:
@@ -677,6 +684,10 @@ class Runner:
         self._batch_id = None
         self._forgotten = True
 
+    def is_active(self) -> bool:
+        """Чи виконується прогін або триває пауза між раундами відновлення."""
+        return self._resume_in_progress or (self._task is not None and not self._task.done())
+
     def current(self) -> dict[str, Any] | None:
         """Повертає короткий стан активної або останньої сесії."""
         session_id = self._session_id
@@ -752,6 +763,15 @@ class Runner:
                 return
             backoff = self.services.modes().defaults.recovery_backoff_seconds
             if not await self._sleep_recovery(backoff):
+                return
+            if current_session.env != self.services.settings.bdo_env:
+                logger.warning(
+                    "recovery round skipped: environment changed",
+                    extra={
+                        "session_id": current_session.id,
+                        "reason": "retry_environment_mismatch",
+                    },
+                )
                 return
             current_goal, current_session = self._open_recovery_session(
                 current_goal, current_session, decision
@@ -834,8 +854,7 @@ class Runner:
         if "daily_row_quota_exceeded" in stop_reason or critical_stop(stop_reason):
             return
         repo = self.services.repo()
-        deferred = repo.deferred_for_mode(session.env, session.mode)
-        if not any(auto_retryable_reason(item.reason) for item in deferred):
+        if session_auto_recovery_pending(repo, session) == 0:
             return
         session.stop_reason = "recovery_limit_reached"
         repo.update_session(session)
@@ -947,6 +966,7 @@ class Runner:
                                         "step": step_name,
                                         "role": current_role,
                                         "reason": error.failure.value,
+                                        "call_id": error.call_id,
                                     },
                                 )
                                 backoff = self.services.modes().defaults.recovery_backoff_seconds
@@ -999,16 +1019,19 @@ class Runner:
                 except ModelCallError as error:
                     role_name = current_role or "unknown"
                     override = ctx.model_override
-                    failure_log = {
-                        "session_id": session.id,
-                        "batch_id": batch_id,
-                        "role": role_name,
-                        "provider": override.provider if override is not None else "",
-                        "model": override.model if override is not None else "",
-                        "reason": error.failure.value,
-                        "rows": len(ctx.rows),
-                    }
-                    logger.warning("model failure", extra=failure_log)
+                    logger.warning(
+                        "model failure",
+                        extra={
+                            "session_id": session.id,
+                            "batch_id": batch_id,
+                            "role": role_name,
+                            "call_id": error.call_id,
+                            "provider": override.provider if override is not None else "",
+                            "model": override.model if override is not None else "",
+                            "reason": error.failure.value,
+                            "rows": len(ctx.rows),
+                        },
+                    )
                     if error.failure.value not in RETRY_DEFER_REASONS:
                         self._fail_session(session, error.failure.value, batch_id)
                         self._append_resolve_rejections(ctx)
@@ -1061,14 +1084,13 @@ class Runner:
                         or error.code in QUOTA_DEFER_REASONS
                     )
                     logger.error(
-                        "batch failed: %s",
-                        error.message,
+                        "batch failed",
                         extra={
                             "session_id": session.id,
                             "batch_id": batch_id,
                             "step": current_step,
                             "role": current_role or "",
-                            "code": error.code,
+                            "code": reason_code(error.code),
                             "status": error.status,
                             "retryable": error.retryable,
                         },
@@ -1201,6 +1223,16 @@ class Runner:
         session.finished_at = clock.iso(clock.now())
         session.stop_reason = reason
         self.services.repo().update_session(session)
+        logger.info(
+            "session summary",
+            extra={
+                "session_id": session.id,
+                "batch_id": self._batch_id or "",
+                "status": status,
+                "reason": reason_code(reason),
+                "recovery_round": self._goal.recovery_round if self._goal is not None else 0,
+            },
+        )
         if status not in {"paused", "interrupted"}:
             self.services.repo().delete_run_checkpoint(session.id)
         self._publish(

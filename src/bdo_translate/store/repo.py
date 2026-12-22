@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from typing import Any, cast
 
-from sqlalchemy import Engine, delete, desc
+from sqlalchemy import Engine, delete, desc, func
 from sqlmodel import Session, select
 
 from bdo_translate.clock import iso, now
@@ -13,6 +13,7 @@ from bdo_translate.store.models import (
     BatchRow,
     Call,
     Deferred,
+    FallbackOrder,
     FetchDiagnostic,
     ModelCapability,
     ModelChoice,
@@ -120,6 +121,30 @@ class Repo:
         """Зберігає перевірені можливості роздумів моделі."""
         with self._session() as session:
             session.merge(capability)
+            session.commit()
+
+    def fallback_order(self, provider: str, defaults: Sequence[str]) -> list[str]:
+        """Повертає збережений порядок fallback або порядок із конфігурації."""
+        statement = (
+            select(FallbackOrder)
+            .where(FallbackOrder.provider == provider)
+            .order_by(cast(Any, FallbackOrder.ordinal), FallbackOrder.model)
+        )
+        with self._session() as session:
+            saved = [item.model for item in session.exec(statement).all()]
+        allowed = list(defaults)
+        ordered = [name for name in saved if name in allowed]
+        ordered.extend(name for name in allowed if name not in ordered)
+        return ordered
+
+    def set_fallback_order(self, provider: str, models: Sequence[str]) -> None:
+        """Зберігає порядок дозволених моделей fallback для провайдера."""
+        statement = select(FallbackOrder).where(FallbackOrder.provider == provider)
+        with self._session() as session:
+            for item in session.exec(statement).all():
+                session.delete(item)
+            for ordinal, model in enumerate(models):
+                session.add(FallbackOrder(provider=provider, model=model, ordinal=ordinal))
             session.commit()
 
     def add_call(self, call: Call) -> None:
@@ -357,6 +382,17 @@ class Repo:
         )
         with self._session() as session:
             return list(session.exec(statement).all())
+
+    def has_recovery_child(self, parent_session_id: str) -> bool:
+        """Чи вже існує дочірня сесія автоматичного відновлення."""
+        marker = f'"parent_session_id": "{parent_session_id}"'
+        statement = (
+            select(RunSession.id)
+            .where(func.instr(cast(Any, RunSession.goal_json), marker) > 0)
+            .limit(1)
+        )
+        with self._session() as session:
+            return session.exec(statement).first() is not None
 
     def batches_of(self, session_id: str) -> list[Batch]:
         """Повертає пачки сесії у порядку запуску."""

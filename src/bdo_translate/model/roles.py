@@ -8,7 +8,7 @@ from functools import cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from bdo_translate.errors import ConfigError
 from bdo_translate.store.models import ModelCapability, RoleThink
@@ -147,6 +147,32 @@ class RoleSpec(BaseModel):
     think: bool
 
 
+class FallbackSpec(BaseModel):
+    """Описує opt-in ланцюжок безкоштовних моделей go для fallback."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    enabled: bool = False
+    provider: Literal["go"] = "go"
+    models: list[str] = Field(default_factory=list)
+
+    @field_validator("models")
+    @classmethod
+    def _only_free_models(cls, values: list[str]) -> list[str]:
+        """Приймає лише унікальні моделі з суфіксом `-free` провайдера `go`."""
+        result: list[str] = []
+        for raw in values:
+            name = raw.strip()
+            if not name:
+                raise ValueError("назва моделі fallback не може бути порожньою")
+            if not name.endswith("-free"):
+                raise ValueError(f"fallback приймає лише go/*-free, а не '{name}'")
+            if name in result:
+                raise ValueError(f"модель fallback повторюється: '{name}'")
+            result.append(name)
+        return result
+
+
 class RolesConfig(BaseModel):
     """Валідує конфігурацію ролей і надає доступ до їхніх параметрів."""
 
@@ -157,6 +183,7 @@ class RolesConfig(BaseModel):
     default_model: str
     num_ctx: int
     timeout_seconds: int
+    fallback: FallbackSpec = Field(default_factory=FallbackSpec)
     providers: dict[str, ProviderSpec]
     roles: dict[str, RoleSpec]
 

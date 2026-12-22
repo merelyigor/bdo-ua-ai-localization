@@ -16,6 +16,7 @@
   {{ action_error("models_check", results.get("models_check")) }}
   {{ action_error("models_env_write", results.get("models_env_write")) }}
   {{ action_error("models_env_clear", results.get("models_env_clear")) }}
+  {{ action_error("models_fallback_move", results.get("models_fallback_move")) }}
   {% for action_name in ["models_env_write", "models_env_clear"] %}
     {% set action_result = results.get(action_name) %}
     {% if action_result and action_result.message and not action_result.error %}
@@ -96,6 +97,46 @@
     </section>
 
   </div>
+
+  {% if fallback_enabled %}
+  <section class="panel" id="models-fallback">
+    <div class="panel-heading">
+      <span class="panel-icon" aria-hidden="true">⇄</span>
+      <div>
+        <span class="section-title">fallback-ланцюжок</span>
+        <span class="panel-subtitle">лише go/*-free · порядок із config/roles.json</span>
+      </div>
+    </div>
+    {% set fallback_result = results.get("models_fallback_move") %}
+    {% if fallback_result and fallback_result.message and not fallback_result.error %}<p class="source-save-status" role="status">{{ fallback_result.message }}</p>{% endif %}
+    {% if fallback_models %}
+    <ol class="fallback-list">
+      {% for item in fallback_models %}
+      <li class="fallback-item" data-model="{{ item.model }}">
+        <span class="fallback-position">{{ item.position }}.</span>
+        <span class="mono">{{ item.provider }} / {{ item.model }}</span>
+        {% if item.active %}<span class="chip">активна</span>{% endif %}
+        {% if item.locked %}<span class="chip">замкнена</span>{% endif %}
+        <span class="fallback-actions">
+          <form method="post" action="/action/models_fallback_move">
+            <input type="hidden" name="model" value="{{ item.model }}">
+            <input type="hidden" name="direction" value="up">
+            <button type="submit" class="btn-quiet" aria-label="підняти {{ item.model }}" title="вище"{% if not item.can_up or run_locked %} disabled{% endif %}>↑</button>
+          </form>
+          <form method="post" action="/action/models_fallback_move">
+            <input type="hidden" name="model" value="{{ item.model }}">
+            <input type="hidden" name="direction" value="down">
+            <button type="submit" class="btn-quiet" aria-label="опустити {{ item.model }}" title="нижче"{% if not item.can_down or run_locked %} disabled{% endif %}>↓</button>
+          </form>
+        </span>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="empty">fallback увімкнено, але список моделей у config/roles.json порожній</p>
+    {% endif %}
+  </section>
+  {% endif %}
 
   <section class="sources-grid" aria-label="Налаштування віддалених джерел моделей">
     <article class="panel source-card source-card-opencode">

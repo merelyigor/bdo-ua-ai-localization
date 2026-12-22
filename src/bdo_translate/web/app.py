@@ -57,8 +57,14 @@ async def resume_interrupted_auto_runs(state: WebState) -> None:
             continue
         try:
             await state.runner.resume(session.id)
-        except StateError as error:
-            _LOGGER.warning("auto resume skipped: %s", error)
+        except BdoError as error:
+            # Тимчасова відмова API чи стану не має валити старт вебсервера:
+            # сесія лишиться interrupted, і власник зможе продовжити її вручну.
+            _LOGGER.warning(
+                "auto resume skipped: %s",
+                error,
+                extra={"session_id": session.id, "reason": error.reason},
+            )
             continue
         _LOGGER.info(
             "auto resume: продовжено перервану сесію",
@@ -194,8 +200,9 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict[str, bool | str]:
-        current = state.runner.current()
-        busy = current is not None and current.get("status") == "running"
+        # Пауза між раундами відновлення теж вважається зайнятістю: інакше
+        # рестарт чи зміна середовища могли б обірвати запланований раунд.
+        busy = state.runner.is_active()
         return {
             "ok": True,
             "version": __version__,

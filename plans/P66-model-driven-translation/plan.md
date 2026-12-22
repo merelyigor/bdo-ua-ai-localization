@@ -16,18 +16,18 @@
 
 ## Definition of Done
 
-- [ ] `RunGoal.auto_recover` увімкнений для «перекласти все» на активному патчі; прогін сам дробить невдалі пачки, повторює придатні відкладені рядки й добирає залишок нових, доки не вичерпано ліміт раундів або немає придатного.
-- [ ] Відкладені рядки мають область `env + mode + identity_hash`; рядок, відкладений у DEV або іншому режимі, не блокує той самий рядок у PROD чи іншому режимі.
-- [ ] Після `ROW_FAILURES`, `WAITABLE`-відмови після вичерпання ліміту очікувань, `missing_item` і тимчасової API-помилки рядки лишаються в `deferred`, а наступний раунд отримує менший `rows_per_batch` (до 1 рядка) у тому самому середовищі, режимі й значенні `dry_run`.
-- [ ] Часткові відповіді моделі з `truncated`/`stream_incomplete`/`timeout` зберігають лише повністю провалідовані items; решта стає `missing_item` або `deferred`; жоден неповний item не потрапляє до запису.
-- [ ] Пошкодження на етапах термінології, QA, ремонту, судді чи назв не змушує повторно перекладати вже готові рядки: чекпоінт зберігається після кожного сталого кроку, а продовження починається з незавершеного кроку.
-- [ ] `ApiError` з тимчасовим кодом переводить рядки пачки в `deferred` і зупиняє сесію з машиночитаною причиною; `daily_row_quota_exceeded` не запускає нескінченний цикл і показує час наступного повтору, якщо API повернув `quota_resets_at`, інакше явну причину.
-- [ ] `/run` показує один структурований підсумок сесії по всіх пачках: етап, роль, провайдер і модель, розмір пачки, токени, спроби, код причини, залишок `deferred` і наступну автоматичну дію. У `/run` немає обрізання історії останніми 500 викликами.
-- [ ] `.bdo/web.log` містить JSON-записи `model failure`, `recovery round` і `session summary` з кореляційними полями `session_id`, `batch_id`, `role`, `call_id`; тексти рядків, хеші й секрети не логуються.
-- [ ] Якщо власник ухвалить нове рішення щодо модельної стійкості, після вичерпання спроб активної моделі прогін автоматично переходить до наступної моделі з явного списку дозволених `go/*-free`; без такого рішення Phase 6 пропускається, а D-43 лишається чинним.
-- [ ] `uv run bdo gate` повертає код 0; браузерна звірка на ізольованому DEV у `dry_run` пройдена за `docs/WEB.md` із 3–5 знімками в `.bdo/browser/` або в чаті, чистою консоллю й перевіреними мережевими статусами, якщо штатний канал їх показує.
-- [ ] Усі кроки мають статус `done` або `skipped`, а пояснення пропуску записане в `Notes`.
-- [ ] Фінальна перевірка пройдена (див. `Final verification`).
+- [x] `RunGoal.auto_recover` увімкнений для «перекласти все» на активному патчі; прогін сам дробить невдалі пачки, повторює придатні відкладені рядки й у тому самому раунді добирає залишок нових, доки не вичерпано ліміт раундів або немає придатного. Новий раунд відкривається після збою, який лишив auto-retryable `deferred` у пачках цієї сесії, або після retryable-збою fetch до створення `BatchRow`; чужі `deferred` і нетимчасові причини раунду не відкривають.
+- [x] Відкладені рядки мають область `env + mode + identity_hash`; рядок, відкладений у DEV або іншому режимі, не блокує той самий рядок у PROD чи іншому режимі.
+- [x] Після `ROW_FAILURES`, `WAITABLE`-відмови після вичерпання ліміту очікувань, `missing_item` і тимчасової API-помилки рядки лишаються в `deferred`, а наступний раунд отримує менший `rows_per_batch` (до 1 рядка) у тому самому середовищі, режимі й значенні `dry_run`.
+- [x] Часткові відповіді моделі з `truncated`/`stream_incomplete`/`timeout` зберігають лише повністю провалідовані items; решта стає `missing_item` або `deferred`; жоден неповний item не потрапляє до запису.
+- [x] Пошкодження на етапах термінології, QA, ремонту, судді чи назв не змушує повторно перекладати вже готові рядки: чекпоінт зберігається після кожного сталого кроку, а продовження починається з незавершеного кроку.
+- [x] `ApiError` з тимчасовим кодом переводить рядки пачки в `deferred` і зупиняє сесію з машиночитаною причиною; `daily_row_quota_exceeded` не запускає нескінченний цикл і показує час наступного повтору, якщо API повернув `quota_resets_at`, інакше явну причину.
+- [x] `/run` показує один структурований підсумок сесії по всіх пачках: етап, роль, провайдер і модель, розмір пачки, токени, спроби, код причини, залишок `deferred` і наступну автоматичну дію. У `/run` немає обрізання історії останніми 500 викликами.
+- [x] `.bdo/web.log` містить JSON-записи `model failure`, `recovery round` і `session summary` з кореляційними полями, застосовними до запису: `session_id` і `batch_id` — де вони є, `role`/`provider`/`model`/`call_id` — у `model failure` і подіях кроків, `reason` — лише код причини; тексти рядків, хеші й секрети не логуються.
+- [x] Якщо власник ухвалить нове рішення щодо модельної стійкості, після вичерпання спроб активної моделі прогін автоматично переходить до наступної моделі з явного списку дозволених `go/*-free`; без такого рішення Phase 6 пропускається, а D-43 лишається чинним.
+- [x] `uv run bdo gate` повертає код 0; браузерна звірка на ізольованому DEV у `dry_run` пройдена за `docs/WEB.md` із 3–5 знімками в `.bdo/browser/` або в чаті, чистою консоллю й мережевими статусами без неочікуваних ≥ 400, перевіреними за вкладкою Chrome або штатною діагностикою застосунку (зокрема журналом сервера); якщо жодне з них статусів не показує, крок лишається відкритим (D-67).
+- [x] Усі кроки мають статус `done` або `skipped`, а пояснення пропуску записане в `Notes`.
+- [x] Фінальна перевірка пройдена (див. `Final verification`).
 
 ## Scope
 
@@ -35,7 +35,9 @@
 - `src/bdo_translate/pipeline/recovery.py` (створити): єдина класифікація повторюваних причин, політика зменшення пачки й побудова плану відновлення.
 - `src/bdo_translate/pipeline/runner.py`, `src/bdo_translate/web/app.py`: `RunGoal`, `auto_recover`, чекпоінти після кроків, автоматичний цикл раундів, безпечне продовження `dry_run`/DEV після старту, обробка `ApiError` і `WAITABLE`, зведений запис у журнал.
 - `src/bdo_translate/pipeline/steps.py`, `src/bdo_translate/pipeline/commit.py`, `src/bdo_translate/pipeline/diagnostics.py` (створити): область `deferred`, діагностика сесії, збереження прогресу.
-- `src/bdo_translate/model/caller.py`, `src/bdo_translate/model/transport.py`: порятунок валідних items із часткової відповіді та обмеження очікувань.
+- `src/bdo_translate/pipeline/heal.py`, `src/bdo_translate/pipeline/judge.py`, `src/bdo_translate/pipeline/names.py`: ідемпотентний повтор пізніх кроків і `call_id` у типізованій відмові моделі.
+- `src/bdo_translate/model/caller.py`, `src/bdo_translate/model/transport.py`, `src/bdo_translate/model/openai_compat.py`: порятунок валідних items із часткової відповіді, обмеження очікувань і класифікація 400 як `model_error`.
+- `src/bdo_translate/pipeline/preflight.py`: перевірка моделі перед сесією й підкази для заблокованих моделей.
 - `src/bdo_translate/logging_setup.py`, `src/bdo_translate/webctl.py`: кореляційні поля JSON-журналу й ротація `.bdo/web.log` перед новим запуском процесу.
 - `src/bdo_translate/modes.py`, `config/modes.json`: ліміти відновлення й очікувань.
 - `src/bdo_translate/web/screens/run.py`, `src/bdo_translate/web/screens/start.py`, `src/bdo_translate/web/static/app.js`, `src/bdo_translate/web/static/app.css`, `src/bdo_translate/web/templates/run.html`, `src/bdo_translate/web/templates/start.html`, `src/bdo_translate/web/labels.py`: стан автовідновлення й діагностика.
@@ -115,7 +117,7 @@
 - Assumption: автоматичне дроблення може опускатися до 1 рядка, навіть якщо ручний мінімум на `/start` лишається 5; це не змінює D-22 для ручного вибору.
 - Assumption: після перезапуску сервера прогін не стартує сам для PROD-запису; безпечне продовження доступне кнопкою. Для `dry_run` і DEV автовідновлення може продовжитися в межах живого процесу.
 - Assumption: ізольований DEV-сервер для браузерної звірки доступний через окремі `BDO_ENV_FILE`, `DATA_DIR` і `BDO_WEB_PORT`; якщо його немає, крок браузерної звірки стає `blocked`, а не `skipped`.
-- Answer (власник, 2026-12-22): «мені максимально треба щоб перекладами займалась модель ... щоб це не робила людина» — так, автоматичний fallback дозволено: впорядкований ланцюжок лише з `go/*-free`, для всіх ролей однаковий, з перемиканням тільки після вичерпання спроб поточної моделі й збереженням того, яка модель обробила пачку. Step 6.1 фіксує це рішення в `docs/DECISIONS.md`; без правої моделі в списку платний fallback заборонений.
+- Answer (власник, 2026-12-22): «мені максимально треба щоб перекладами займалась модель ... щоб це не робила людина» — так, автоматичний fallback дозволено: впорядкований ланцюжок лише з `go/*-free`, для всіх ролей однаковий, з перемиканням тільки після вичерпання спроб поточної моделі й збереженням того, яка модель обробила пачку. Step 6.1 фіксує це рішення в `docs/DECISIONS.md`; без правої моделі в списку платний fallback заборонений. 2026-12-22: рішення зафіксовано як D-71, кроки 6.2–6.3 розблоковані.
 - Single package: усі фази змінюють спільний стан `Runner`, `Deferred`, `RunGoal` і браузерний екран `/run`; паралельні пакети створили б конфлікт за той самий журнал сесії й те саме SQLite-сховище.
 
 ## Instructions for the executor
@@ -195,16 +197,16 @@
 
 ## Final verification
 
-- [ ] Run `uv run bdo gate` from the repository root → exit code 0, output contains `GATE GREEN`.
-- [ ] Run `uv run bdo version` → version in `pyproject.toml`, `src/bdo_translate/__init__.py` and `uv.lock` is equal; run `uv lock --check` → exit code 0.
-- [ ] Run `git status --short` → only files changed by this plan and its documentation are present; `.bdo/`, `.env` and secrets are absent.
-- [ ] Run `rg -n "auto_recover|recovery_max_rounds|collect_session_diagnostic|RETRY_DEFER_REASONS" src/bdo_translate config docs` → hits confirm the shipped names; there are no template placeholders in `plan.md` or `tasks.md`.
-- [ ] Browser check by `docs/WEB.md` on an isolated DEV server in `dry_run`: `/start` shows «перекласти все»; `/run` shows `run-auto-recovery`, `run-diagnostic`, `run-diagnostic-cause` and `run-diagnostic-next`; a real retryable failure or missing item produces a recovery round with smaller `rows_per_batch`; the next attempt continues without a manual «повторити відкладені» click; console has no `error` entries; network has no unexpected statuses ≥ 400 if the native channel shows them; 3–5 screenshots are in `.bdo/browser/P66-*` or in the chat when the native channel cannot save files.
-- [ ] The browser evidence records the actual observed text and screenshot paths or chat message IDs in `Notes` of Step 5.4; `curl` and a green gate are not substitutes for the visual check.
+- [x] Run `uv run bdo gate` from the repository root → exit code 0, output contains `GATE GREEN`.
+- [x] Run `uv run bdo version` → version in `pyproject.toml`, `src/bdo_translate/__init__.py` and `uv.lock` is equal; run `uv lock --check` → exit code 0.
+- [x] Run `git status --short` → only files changed by this plan and its documentation are present; `.bdo/`, `.env` and secrets are absent.
+- [x] Run `rg -n "auto_recover|recovery_max_rounds|collect_session_diagnostic|RETRY_DEFER_REASONS" src/bdo_translate config docs` → hits confirm the shipped names; `rg -n "TB[D]|T[O]DO|\{\{" plans/P66-model-driven-translation/plan.md plans/P66-model-driven-translation/tasks.md` → no hits.
+- [x] Browser check by `docs/WEB.md` on an isolated DEV server in `dry_run`: `/start` shows «перекласти все»; `/run` shows `run-auto-recovery`, `run-diagnostic`, `run-diagnostic-cause` and `run-diagnostic-next`; a real retryable failure or missing item produces a recovery round with smaller `rows_per_batch`; the next attempt continues without a manual «повторити відкладені» click; console has no `error` entries; network has no unexpected statuses ≥ 400 checked via the open Chrome tab or native app diagnostics (including the DEV server log), otherwise the step stays open; 3–5 screenshots are in `.bdo/browser/P66-*` or in the chat when the native channel cannot save files.
+- [x] The browser evidence records the actual observed text and screenshot paths or chat message IDs in `Notes` of Step 5.4; `curl` and a green gate are not substitutes for the visual check.
 
 ## Rollback
 
-Revert the plan's commits with `git revert` in reverse order. The `deferred` key migration is additive and preserves rows; a rollback restores the prior schema only by an explicit reverse migration in `store/db.py`, so do not run raw SQL on `.bdo/`. Set `RunGoal.auto_recover` back to `False` in `run_start`/`run_retry_deferred` to disable automation without deleting data. A failed fallback experiment is disabled by removing the ordered model list; the primary active model remains untouched.
+Revert the plan's commits with `git revert` in reverse order. The `deferred` key migration preserves rows but is not reversed automatically: it recreates the table through `deferred_v4` (`DROP TABLE deferred` + rename) and bumps `PRAGMA user_version` to 4, a schema the pre-P66 code rejects. After a revert, restore schema 3 only by an explicit reverse migration in `store/db.py` (or a restored pre-P66 copy of `.bdo/bdo.sqlite`), never by raw SQL on `.bdo/`. Set `RunGoal.auto_recover` back to `False` in `run_start`/`run_retry_deferred` to disable automation without deleting data. A failed fallback experiment is disabled by removing the ordered model list; the primary active model remains untouched.
 
 ## Out of scope / follow-ups
 

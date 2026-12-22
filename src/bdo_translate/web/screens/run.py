@@ -6,11 +6,12 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from bdo_translate import clock
-from bdo_translate.api.endpoints import MAX_ITEMS
+from bdo_translate.api.endpoints import MAX_ITEMS, me
 from bdo_translate.batch.row import Row
-from bdo_translate.errors import StateError
+from bdo_translate.errors import ApiError, StateError, TransportError
 from bdo_translate.model.roles import active_model
-from bdo_translate.pipeline.recovery import RETRY_DEFER_REASONS
+from bdo_translate.pipeline.diagnostics import collect_session_diagnostic
+from bdo_translate.pipeline.recovery import RETRY_DEFER_REASONS, reason_code
 from bdo_translate.pipeline.runner import RunGoal
 from bdo_translate.pipeline.states import BatchState
 from bdo_translate.store.models import Batch, Call, FetchDiagnostic, RunSession, Transition
@@ -128,6 +129,44 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
     mode = state.services.modes().mode(session.mode)
     channel = state.services.modes().channel_of(session.mode)
     goal = _goal(session)
+    defaults = state.services.modes().defaults
+    diagnostic = collect_session_diagnostic(
+        repo,
+        session.id,
+        defaults.recovery_max_rounds,
+        defaults.recovery_min_rows,
+        runner_active=session.id == active_session_id and state.runner.is_active(),
+    )
+    quota_reset_text = ""
+    if "daily_row_quota_exceeded" in (current.get("stop_reason") or ""):
+        try:
+            limits = (await me(state.services.api())).limits
+        except (ApiError, TransportError):
+            limits = {}
+        quota_reset_text = _quota_reset_text(limits)
+    last_failure = diagnostic.get("last_failure")
+    failure_reason = ""
+    if isinstance(last_failure, dict):
+        failure_reason = str(last_failure.get("reason") or "")
+    stop_code = reason_code(current.get("stop_reason"))
+    if stop_code == "failure":
+        stop_code = ""
+    parent_session_id = goal.get("parent_session_id")
+    next_action = diagnostic.get("next_action", "done")
+    next_batch_size = (
+        diagnostic.get("recommended_batch_size") if next_action == "auto_retry" else None
+    )
+    auto_recovery = {
+        "enabled": bool(goal.get("auto_recover")),
+        "round": diagnostic.get("recovery_round", 0),
+        "max_rounds": defaults.recovery_max_rounds,
+        "next_batch_size": next_batch_size,
+        "parent_session_id": parent_session_id if isinstance(parent_session_id, str) else "",
+        "next_action": next_action,
+        "reason": failure_reason or stop_code,
+    }
+    diagnostic_cause = _diagnostic_cause(diagnostic)
+    diagnostic_next = _diagnostic_next(diagnostic, auto_recovery)
     active_env = state.services.settings.bdo_env
     deferred_rows = repo.deferred_for_mode(session.env, session.mode)
     retry_deferred_count = sum(item.reason in RETRY_DEFER_REASONS for item in deferred_rows)
@@ -187,6 +226,11 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
         "goal_label": _goal_label(mode.label, goal),
         "channel_label": label(channel.layer),
         "goal": goal,
+        "diagnostic": diagnostic,
+        "diagnostic_cause": diagnostic_cause,
+        "diagnostic_next": diagnostic_next,
+        "auto_recovery": auto_recovery,
+        "quota_reset_text": quota_reset_text,
         "route_counts": route_counts,
         "call_count": len(calls) + len(live),
         "resolve_rejections": _resolve_rejections(batch.reason if batch is not None else None),
@@ -237,6 +281,11 @@ def _empty_context(state: WebState) -> dict[str, Any]:
         "goal_label": "—",
         "channel_label": "—",
         "goal": {},
+        "diagnostic": None,
+        "diagnostic_cause": "",
+        "diagnostic_next": "",
+        "auto_recovery": None,
+        "quota_reset_text": "",
         "route_counts": {"write": 0, "human": 0, "quarantine": 0},
         "call_count": 0,
         "resolve_rejections": 0,
@@ -862,6 +911,59 @@ async def run_retry_deferred(state: WebState, form: FormData) -> ActionResult:
     )
     await state.runner.start(RunGoal(**goal_data))
     return {"redirect": "/run"}
+
+
+def _quota_reset_text(limits: dict[str, Any]) -> str:
+    """Показує час скидання денної квоти або чесно каже, що він невідомий."""
+    raw = limits.get("quota_resets_at")
+    if raw is None or raw == "":
+        return "час скидання невідомий"
+    moment: datetime | None = None
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        try:
+            moment = datetime.fromtimestamp(float(raw), tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            moment = None
+    elif isinstance(raw, str):
+        try:
+            moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return f"квота скинеться: {raw}"
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+    if moment is None:
+        return "час скидання невідомий"
+    return f"квота скинеться: {moment.astimezone(_KYIV).strftime('%d.%m.%Y %H:%M')}"
+
+
+def _diagnostic_cause(diagnostic: dict[str, Any]) -> str:
+    """Людський опис останнього збою без текстів рядків і хешів."""
+    failure = diagnostic.get("last_failure")
+    if not isinstance(failure, dict) or not failure.get("reason"):
+        return "збоїв не зафіксовано"
+    parts = [label(str(failure.get("reason") or ""))]
+    role = failure.get("role")
+    if isinstance(role, str) and role:
+        parts.append(f"роль {label(role)}")
+    provider = failure.get("provider")
+    model = failure.get("model")
+    if (isinstance(provider, str) and provider) or (isinstance(model, str) and model):
+        parts.append(f"{provider or '—'}/{model or '—'}")
+    failed = failure.get("failed_calls")
+    if isinstance(failed, int) and failed > 0:
+        parts.append(f"невдалих викликів: {failed}")
+    return " · ".join(parts)
+
+
+def _diagnostic_next(diagnostic: dict[str, Any], auto_recovery: dict[str, Any]) -> str:
+    """Описує наступну автоматичну дію сесії для блоку діагностики."""
+    text = label(str(diagnostic.get("next_action") or "done"))
+    if auto_recovery.get("enabled"):
+        text += f" · раунд {auto_recovery.get('round', 0)} з {auto_recovery.get('max_rounds', 0)}"
+        size = auto_recovery.get("next_batch_size")
+        if isinstance(size, int):
+            text += f" · пачка {size} рядків"
+    return text
 
 
 SCREEN = Screen(key="run", label="прогін", build=build, group="work")

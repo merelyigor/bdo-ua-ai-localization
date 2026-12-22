@@ -36,7 +36,7 @@ def _failure(outcome: CallOutcome) -> ModelCallError:
         failure = FailureReason(outcome.failure or "")
     except ValueError:
         failure = FailureReason.MODEL_ERROR
-    return ModelCallError(failure, outcome.message or failure.value)
+    return ModelCallError(failure, outcome.message or failure.value, call_id=outcome.call_id)
 
 
 def _edit_schema(alias: RowAlias, role_schema: dict[str, Any]) -> dict[str, Any]:

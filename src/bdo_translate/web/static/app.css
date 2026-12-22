@@ -1542,3 +1542,22 @@ pre.log .caret{margin-left:1px}
 .run-lock > *{opacity:.45;filter:grayscale(1);pointer-events:none}
 .run-lock:hover::after, .run-lock:focus-within::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);z-index:20;width:max-content;max-width:260px;padding:6px 8px;border-radius:var(--control-radius);border:1px solid var(--bd);background:var(--s1);color:var(--tp);font-size:11px;line-height:1.35;white-space:normal;box-shadow:var(--shadow);pointer-events:none}
 .run-lock-note{color:var(--wr-tx)}
+
+/* P66 · діагностика сесії й автовідновлення */
+#run-diagnostic{padding:12px 14px}
+#run-diagnostic .journal-summary{margin-bottom:8px}
+#run-diagnostic-counts,#run-diagnostic-cause,#run-diagnostic-next{margin:4px 0;font-size:12px}
+#run-auto-recovery{margin-top:12px}
+#run-auto-recovery h2{margin:0 0 6px}
+#run-recovery-round,#run-recovery-next,#run-recovery-parent,#run-quota-reset{margin:4px 0;font-size:12px}
+#run-quota-reset{color:var(--wr-tx)}
+#start-auto-recovery-hint{margin:4px 0 8px;font-size:12px}
+
+/* P66 · fallback-ланцюжок */
+#models-fallback{margin:12px 0}
+.fallback-list{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.fallback-item{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--bd);border-radius:var(--control-radius);background:var(--control-bg);font-size:12px}
+.fallback-position{color:var(--tm);min-width:18px}
+.fallback-actions{margin-left:auto;display:inline-flex;gap:4px}
+.fallback-actions form{margin:0}
+.fallback-actions button{min-width:28px;padding:2px 6px}

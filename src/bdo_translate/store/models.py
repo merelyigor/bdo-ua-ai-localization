@@ -79,6 +79,16 @@ class ModelCapability(SQLModel, table=True):
     checked_at: str
 
 
+class FallbackOrder(SQLModel, table=True):
+    """Зберігає вибраний власником порядок безкоштовних моделей fallback."""
+
+    __tablename__ = "fallback_order"
+
+    provider: str = Field(primary_key=True)
+    model: str = Field(primary_key=True)
+    ordinal: int = Field(default=0)
+
+
 class Batch(SQLModel, table=True):
     """Зберігає стан пачки в межах сесії."""
 

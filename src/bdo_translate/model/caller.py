@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -15,7 +16,7 @@ from jsonschema import Draft202012Validator
 from bdo_translate import clock
 from bdo_translate.errors import StateError
 from bdo_translate.model.repeat_watch import ANSWER_SHARE, THINKING_SHARE, RepeatWatch
-from bdo_translate.model.roles import RolesConfig, read_prompt, read_schema_text
+from bdo_translate.model.roles import RolesConfig, read_prompt, read_schema_text, resolve_thinking
 from bdo_translate.model.transport import (
     LOOPS,
     WAITABLE,
@@ -45,6 +46,7 @@ class Override:
     effort: str | None = None
     resolved_thinking: bool = False
     max_waits: int | None = None
+    fallback_models: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,8 @@ def build_request_json(
             request_data["effort"] = selected.effort
     if selected.max_waits is not None:
         request_data["max_waits"] = selected.max_waits
+    if selected.fallback_models:
+        request_data["fallback_models"] = list(selected.fallback_models)
     return request_data
 
 
@@ -202,6 +206,47 @@ def unwrap_items(parsed: Any) -> list[Any] | None:
 _SALVAGE_FAILURES = frozenset(
     {FailureReason.TRUNCATED, FailureReason.STREAM_INCOMPLETE, FailureReason.TIMEOUT}
 )
+_NO_FALLBACK_FAILURES = frozenset(
+    {
+        FailureReason.MODEL_ERROR,
+        FailureReason.MODEL_UNREACHABLE,
+        FailureReason.MODEL_LOCKED,
+        FailureReason.PROVIDER_KEY_MISSING,
+        FailureReason.UNKNOWN_PROVIDER,
+        FailureReason.MISSING_MODEL,
+    }
+)
+
+
+_ITEMS_MARKER = re.compile(r'"items"\s*:\s*\[')
+
+
+def _complete_items(content: str) -> list[Any]:
+    """Витягує лише лексично завершені обʼєкти масиву `items` без ремонту JSON."""
+    text = content.strip()
+    marker = _ITEMS_MARKER.search(text)
+    if marker is not None:
+        position = marker.end()
+    else:
+        start = text.find("[")
+        if start < 0:
+            return []
+        position = start + 1
+    decoder = json.JSONDecoder()
+    items: list[Any] = []
+    length = len(text)
+    while position < length:
+        while position < length and text[position] in " \t\r\n,":
+            position += 1
+        if position >= length or text[position] == "]":
+            break
+        try:
+            item, end = decoder.raw_decode(text, position)
+        except json.JSONDecodeError:
+            break
+        items.append(item)
+        position = end
+    return items
 
 
 def _salvage_items(schema: dict[str, Any], content: str) -> list[Any]:
@@ -209,11 +254,7 @@ def _salvage_items(schema: dict[str, Any], content: str) -> list[Any]:
     candidate = content.strip()
     if not candidate:
         return []
-    try:
-        parsed, _ = parse_json(candidate)
-    except ModelCallError:
-        return []
-    items = unwrap_items(parsed)
+    items = _complete_items(candidate)
     properties = schema.get("properties")
     items_schema = properties.get("items") if isinstance(properties, dict) else None
     item_schema = items_schema.get("items") if isinstance(items_schema, dict) else None
@@ -279,22 +320,53 @@ async def _execute(
     schema = request_data["schema"]
     if not isinstance(schema, dict):
         raise ModelCallError(FailureReason.SCHEMA_MISMATCH, "schema має бути JSON-обʼєктом")
-    request = ModelRequest(
-        model=model,
-        system=str(request_data["system"]),
-        user=str(request_data["user"]),
-        schema=schema,
-        think=request_data.get("think") if isinstance(request_data.get("think"), bool) else None,
-        effort=request_data.get("effort") if isinstance(request_data.get("effort"), str) else None,
-        temperature=float(request_data["temperature"]),
-        num_ctx=int(request_data["num_ctx"]),
-        timeout=float(request_data["timeout"]),
-        session_id=(
-            str(uuid.uuid5(uuid.NAMESPACE_URL, f"bdo-batch:{batch_id}"))
-            if batch_id
-            else str(uuid.uuid4())
-        ),
+    role_name = str(request_data["role"])
+    initial_think = (
+        request_data.get("think") if isinstance(request_data.get("think"), bool) else None
     )
+    initial_effort = (
+        request_data.get("effort") if isinstance(request_data.get("effort"), str) else None
+    )
+    current_think = initial_think
+    current_effort = initial_effort
+    raw_fallback = request_data.get("fallback_models")
+    candidates = [model]
+    if provider == "go" and isinstance(raw_fallback, list):
+        for item in raw_fallback:
+            if isinstance(item, str) and item and item not in candidates:
+                candidates.append(item)
+    session_id = (
+        str(uuid.uuid5(uuid.NAMESPACE_URL, f"bdo-batch:{batch_id}"))
+        if batch_id
+        else str(uuid.uuid4())
+    )
+
+    def make_request(model_name: str, think: bool | None, effort: str | None) -> ModelRequest:
+        return ModelRequest(
+            model=model_name,
+            system=str(request_data["system"]),
+            user=str(request_data["user"]),
+            schema=schema,
+            think=think,
+            effort=effort,
+            temperature=float(request_data["temperature"]),
+            num_ctx=int(request_data["num_ctx"]),
+            timeout=float(request_data["timeout"]),
+            session_id=session_id,
+        )
+
+    def make_request_json(model_name: str, think: bool | None, effort: str | None) -> str:
+        data = dict(request_data)
+        data["model"] = model_name
+        data.pop("think", None)
+        data.pop("effort", None)
+        if think is not None:
+            data["think"] = think
+        if effort is not None:
+            data["effort"] = effort
+        return json.dumps(data, ensure_ascii=False)
+
+    request = make_request(model, current_think, current_effort)
     payload: dict[str, Any] = {}
     try:
         decoded_payload = json.loads(request.user)
@@ -302,13 +374,14 @@ async def _execute(
         decoded_payload = None
     if isinstance(decoded_payload, dict):
         payload = decoded_payload
-    request_json = json.dumps(request_data, ensure_ascii=False)
+    request_json = make_request_json(model, current_think, current_effort)
     request_display = request_display_text(str(request_data["user"]))
 
     waits = 0
     loop_retries = 0
     transport_retries = 0
     attempts = 0
+    model_index = 0
     raw_max_waits = request_data.get("max_waits")
     max_waits = raw_max_waits if isinstance(raw_max_waits, int) and raw_max_waits >= 0 else None
     while True:
@@ -382,23 +455,25 @@ async def _execute(
             if salvaged_items:
                 items = salvaged_items
                 parsed = {"items": salvaged_items}
+                parsed_json = json.dumps(parsed, ensure_ascii=False)
                 salvaged = True
+        call_ok = failure is None or (salvaged and bool(items))
 
         duration_ms = round((time.perf_counter() - started_tick) * 1000)
         call = Call(
             id=call_id,
             batch_id=batch_id,
-            role=str(request_data["role"]),
+            role=role_name,
             provider=provider,
             model=model,
-            think=str(request_data.get("think", "")),
+            think="" if current_think is None else str(current_think),
             started_at=clock.iso(started),
             ms=duration_ms,
             in_tokens=reply.in_tokens,
             out_tokens=reply.out_tokens,
             thinking_bytes=len(reply.thinking.encode("utf-8")),
-            state="failed" if failure else "ok",
-            error=None if failure is None else f"{failure.reason}: {failure.message}",
+            state="ok" if call_ok else "failed",
+            error=None if call_ok or failure is None else f"{failure.reason}: {failure.message}",
             attempt=attempts,
             rows=_row_count(payload),
             json_salvaged=salvaged,
@@ -424,24 +499,47 @@ async def _execute(
             )
         if failure.failure in WAITABLE:
             waits += 1
-            if max_waits is not None and waits > max_waits:
-                return CallOutcome(
-                    call_id,
-                    False,
-                    failure=failure.reason,
-                    message=failure.message,
-                    attempts=attempts,
-                )
-            await asyncio.sleep(wait_seconds(failure, waits))
-            continue
-        if (
+            if max_waits is None or waits <= max_waits:
+                await asyncio.sleep(wait_seconds(failure, waits))
+                continue
+        elif (
             failure.failure in {FailureReason.STREAM_INCOMPLETE, FailureReason.TIMEOUT}
             and transport_retries == 0
         ):
             transport_retries += 1
             continue
-        if failure.failure in LOOPS and loop_retries == 0:
+        elif failure.failure in LOOPS and loop_retries == 0:
             loop_retries += 1
+            continue
+        if failure.failure not in _NO_FALLBACK_FAILURES and model_index + 1 < len(candidates):
+            next_model = candidates[model_index + 1]
+            _LOGGER.warning(
+                "fallback model",
+                extra={
+                    "batch_id": batch_id,
+                    "role": role_name,
+                    "provider": provider,
+                    "model": next_model,
+                    "reason": failure.reason,
+                },
+            )
+            model_index += 1
+            model = next_model
+            waits = 0
+            loop_retries = 0
+            transport_retries = 0
+            roles = services.roles()
+            resolved = resolve_thinking(
+                services.repo().role_think(role_name),
+                services.repo().model_capability(provider, model),
+                roles.provider(provider),
+                model,
+                roles.role(role_name).think,
+            )
+            current_think = resolved.think
+            current_effort = resolved.effort
+            request = make_request(model, current_think, current_effort)
+            request_json = make_request_json(model, current_think, current_effort)
             continue
         return CallOutcome(
             call_id,
@@ -495,6 +593,7 @@ async def replay_call(
         raise StateError("збережений запит виклику пошкоджений") from exc
     request_data["provider"] = override.provider or request_data["provider"]
     request_data["model"] = override.model or request_data["model"]
+    request_data.pop("fallback_models", None)
     if override.think is not None:
         request_data["think"] = override.think
         request_data.pop("effort", None)

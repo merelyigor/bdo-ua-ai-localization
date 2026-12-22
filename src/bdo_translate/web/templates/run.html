@@ -75,6 +75,23 @@
       {% if 'truncated' in stop_reason_raw %}<p class="empty" id="run-truncated-hint">Модель обрізала відповідь: запустіть меншу пачку (5–15 рядків).</p>{% endif %}
       {% if resolve_rejections %}<p id="run-resolve-rejections">resolve відхилено API: {{ resolve_rejections }}</p>{% endif %}
     </section>
+    {% if diagnostic %}
+    <details class="panel" id="run-diagnostic">
+      <summary class="journal-summary"><span class="journal-caret">{{ icon("chevron") }}</span><span class="journal-title">діагностика сесії</span><span class="empty">пачки, виклики, токени, черга</span></summary>
+      <p class="empty" id="run-diagnostic-counts">пачок {{ diagnostic.batches_total }} · завершено {{ diagnostic.batches_completed }} · збоїв {{ diagnostic.batches_failed }} · викликів {{ diagnostic.calls_total }} (помилок {{ diagnostic.calls_failed }}) · токенів {{ diagnostic.tokens_in }}→{{ diagnostic.tokens_out }} · відкладених {{ diagnostic.deferred_retryable }} · термінальних {{ diagnostic.deferred_terminal }}</p>
+      <p class="empty" id="run-diagnostic-cause">причина: {{ diagnostic_cause }}</p>
+      <p class="empty" id="run-diagnostic-next">наступна дія: {{ diagnostic_next }}</p>
+    </details>
+    {% endif %}
+    {% if auto_recovery %}
+    <section class="panel" id="run-auto-recovery">
+      <h2>автоматичне відновлення</h2>
+      <p class="empty" id="run-recovery-round">{% if auto_recovery.enabled %}раунд {{ auto_recovery.round }} з {{ auto_recovery.max_rounds }}{% else %}автовідновлення вимкнено{% endif %}</p>
+      <p class="empty" id="run-recovery-next">{% if auto_recovery.next_batch_size %}наступна пачка: {{ auto_recovery.next_batch_size }} рядків · {% endif %}{{ auto_recovery.next_action | human }}{% if auto_recovery.reason %} · {{ auto_recovery.reason }}{% endif %}</p>
+      {% if auto_recovery.parent_session_id %}<p class="empty" id="run-recovery-parent">попередня сесія: <span class="mono">{{ auto_recovery.parent_session_id }}</span></p>{% endif %}
+      {% if quota_reset_text %}<p class="empty" id="run-quota-reset">{{ quota_reset_text }}</p>{% endif %}
+    </section>
+    {% endif %}
     {% if outcome %}
     <section class="panel" id="run-outcome">
       <h2>{{ outcome.title }}</h2>

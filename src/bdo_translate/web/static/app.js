@@ -444,6 +444,8 @@ function initializeStartForm() {
         batches.value = String(Math.max(1, Math.ceil(recoverable / rowCount)));
       }
     }
+    const autoRecoveryHint = document.getElementById("start-auto-recovery-hint");
+    if (autoRecoveryHint) autoRecoveryHint.hidden = !translateAll.checked;
     batches.disabled = translateAll.checked;
     translateAll.disabled = queueMode
       ? queueCap === null
@@ -491,6 +493,9 @@ function initializeStartForm() {
         : "";
       const batchCount = Math.ceil(Math.max(missing, deferred) / rowCount);
       summary.textContent = `${summaryPatch}${categorySuffix} лишилось ${missing.toLocaleString('uk-UA').replaceAll('\xa0', ' ')} рядків без ШІ-шару${deferredNote} · «перекласти все» спершу бере придатні відкладені, а залишок пачки — нові рядки · це приблизно ${batchCount} ${batchWord(batchCount)} по ${rowCount} · числа щойно з API`;
+    }
+    if (translateAll.checked) {
+      summary.textContent += " · автовідновлення: невдалі пачки самі діляться вдвічі й повторюються автоматично";
     }
     const target = modeCard?.querySelector(".start-mode-target")?.textContent.replace("→ ", "")
       || "серверний канал";

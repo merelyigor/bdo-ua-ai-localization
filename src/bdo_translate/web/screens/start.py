@@ -411,8 +411,7 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
                     if isinstance(model, str):
                         add_model(provider, model)
 
-    current = state.runner.current()
-    running = current is not None and current.get("status") == "running"
+    running = state.runner.is_active()
     mode_order = ("patch", "refresh", "improve", "proposals", "manual")
     ordered_modes = {name: modes.modes[name] for name in mode_order if name in modes.modes}
     ordered_modes.update(
@@ -560,8 +559,7 @@ async def run_start(state: WebState, form: FormData) -> ActionResult:
 async def start_env_set(state: WebState, form: FormData) -> ActionResult:
     """Зберігає вибране середовище й перечитує налаштування без рестарту."""
     env = form.get("env", "")
-    current = state.runner.current()
-    if current is not None and current.get("status") == "running":
+    if state.runner.is_active():
         raise StateError("Під час прогону середовище не перемикається", reason="run_active")
     env_store.write("BDO_ENV", env)
     await state.services.reload_settings()

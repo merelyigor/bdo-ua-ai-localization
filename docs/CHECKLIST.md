@@ -36,7 +36,10 @@
 - шляхи 3–5 знімків екрана (або самі знімки в чаті, якщо канал не дає записати файл);
 - очікуваний і фактичний текст екрана після дії — у `Notes` відповідного кроку плану;
 - консоль без записів рівня `error`;
-- мережа без неочікуваних статусів ≥ 400.
+- мережа без неочікуваних статусів ≥ 400 — за відкритою вкладкою Chrome або
+  штатною діагностикою застосунку (зокрема журналом сервера зі статусами HTTP);
+  якщо статусів не видно ніде, це межа доказу: її пишуть у `Notes`, і крок не
+  закривають.
 
 Не є доказом: знімок без звірки очікуваного тексту, `curl`, DOM-звірка без
 знімків, самозвіт коду, зелений `gate` замість браузерної звірки.
@@ -70,12 +73,12 @@
 |---|---|---|
 | `/status` · стан | середовище, хост, маскований стан ключа, версія й редагування журналу | `st-env`, `st-host`, `st-key`, `st-version`, `redact-verdict`, `redact-log` |
 | `/api` · API | профіль, вибірка, контекст, памʼять, validate і resolve | `me-user`, `me-key`, `me-max-items`, `me-max-page`, `me-remaining`, `me-abilities`, `me-channels`, `rows-count`, `context-count`, `memory-count`, `validate-channel`, `resolve-result` або `resolve-error` |
-| `/models` · моделі | доступність провайдерів, роль, її модель і think, результат smoke та ліміти; каталог показує всі придатні моделі Go, пошук, фільтр джерела, «лише безкоштовні», кількість прихованих і спокійний статус недоступного локального джерела | `providers-table`, `provider-<name>-reach`, `provider-<name>`, `models-catalog`, `model-catalog-filters`, `models-catalog-search`, `models-catalog-provider`, `models-catalog-free`, `models-catalog-count`, `models-catalog-empty`, `models-roles-title`, `models-role-form-N`, `models-effort-N`, `models_choice_reset`, `model-action-feedback`, `models-role-feedback`, `limits-drawer`, `limits-drawer-body`, `limits-drawer-widget`, `limits-external`, `limits-tab` |
+| `/models` · моделі | доступність провайдерів, роль, її модель і think, результат smoke та ліміти; каталог показує всі придатні моделі Go, пошук, фільтр джерела, «лише безкоштовні», кількість прихованих і спокійний статус недоступного локального джерела; коли `fallback.enabled`, видно впорядкований `go/*-free` ланцюжок із кнопками ↑/↓ | `providers-table`, `provider-<name>-reach`, `provider-<name>`, `models-catalog`, `model-catalog-filters`, `models-catalog-search`, `models-catalog-provider`, `models-catalog-free`, `models-catalog-count`, `models-catalog-empty`, `models-roles-title`, `models-role-form-N`, `models-effort-N`, `models_choice_reset`, `model-action-feedback`, `models-role-feedback`, `limits-drawer`, `limits-drawer-body`, `limits-drawer-widget`, `limits-external`, `limits-tab`, `models-fallback` |
 | `/calls` · виклики | кількість і стан робочих та діагностичних викликів, посилання на деталі | `calls-count`, `calls-table` або `calls-empty`, `calls-show-diag`, `call-N-state`, `call-N-link` |
 | `/call?id=<id>` · деталі виклику | модель, стан, запит, жива відповідь, JSON і replay | `call-id`, `call-model`, `call-state`, `request-user`, `call-content`, `call-thinking`, `call-parsed`, `replay-panel`, `replay-last`, `btn-call_replay` |
 | `/quality` · якість | пʼять рядків, кожен навмисний дефект, skip-пояснення й payload без хешів | `qrows-table`, `q-row`, `q-text`, `q-break-row`, `q-break-skip`, `btn-quality-break-<code>`, `q-defect-N`, `q-clean`, `q-fixed`, `q-payload-hashes`, `q-payload`, `quality-morph`, `quality-morph-count` |
-| `/start` · почати прогін | DEV, патч, режим, розмір, кількість пачок, dry-run, передбачуваний запис, попередження про коротку пачку для безкоштовної моделі й обіцянка «перекласти все» разом з обробкою відкладених | `start-env`, `start-mode`, `start-patch`, `start-rows`, `start-batches`, `start-all`, `start-summary`, `start-free-batch-hint`, `start-preview`, `start-confirm`, `start-dry`, `start-scope`, `start-corpus`, `start-corpus-rows`, `start-corpus-status`, `btn-run_start`, `btn-run_start_dry` |
-| `/run` · прогін | сесія й пачка, живі виклики, стани рядків і зрозуміла причина відмови; придатні відкладені для цього середовища й режиму; агрегати вибірки; пояснення, коли всі знайдені рядки вже відкладені | `run-session`, `statePhrase`, `run-role-cards`, `run-calls`, `live-<role>-thinking`, `live-<role>-content`, `live-<role>-request`, `live-<role>-think-icon`, `run-failure`, `run-states`, `run-outcome`, `run-verdict-panel`, `verdicts`, `run-empty`, `btn-run_pause`, `btn-run_resume`, `btn-run_stop`, `btn-run_retry_deferred`, `run-retry-deferred-hint`, `run-all-deferred-hint`, `run-include-deferred-hint`, `run-fetch-diagnostic` |
+| `/start` · почати прогін | DEV, патч, режим, розмір, кількість пачок, dry-run, передбачуваний запис, попередження про коротку пачку для безкоштовної моделі, обіцянка «перекласти все» разом з обробкою відкладених і підказка автовідновлення під `start-all` | `start-env`, `start-mode`, `start-patch`, `start-rows`, `start-batches`, `start-all`, `start-summary`, `start-auto-recovery-hint`, `start-free-batch-hint`, `start-preview`, `start-confirm`, `start-dry`, `start-scope`, `start-corpus`, `start-corpus-rows`, `start-corpus-status`, `btn-run_start`, `btn-run_start_dry` |
+| `/run` · прогін | сесія й пачка, живі виклики, стани рядків і зрозуміла причина відмови; придатні відкладені для цього середовища й режиму; агрегати вибірки; повна діагностика сесії (пачки, виклики, токени, черга, остання причина, наступна дія); стан автовідновлення (раунд, наступна менша пачка, попередня сесія, час скидання квоти); пояснення, коли всі знайдені рядки вже відкладені | `run-session`, `statePhrase`, `run-role-cards`, `run-calls`, `live-<role>-thinking`, `live-<role>-content`, `live-<role>-request`, `live-<role>-think-icon`, `run-failure`, `run-states`, `run-outcome`, `run-verdict-panel`, `verdicts`, `run-empty`, `btn-run_pause`, `btn-run_resume`, `btn-run_stop`, `btn-run_retry_deferred`, `run-retry-deferred-hint`, `run-all-deferred-hint`, `run-include-deferred-hint`, `run-fetch-diagnostic`, `run-diagnostic`, `run-diagnostic-counts`, `run-diagnostic-cause`, `run-diagnostic-next`, `run-auto-recovery`, `run-recovery-round`, `run-recovery-next`, `run-recovery-parent`, `run-quota-reset` |
 | `/sessions` · сесії роботи | статус сесії, пачки й причина завершення | `sessions-table`, `session-<id>`, `session-N-batch-N`, `sessions-empty`, `sessions-db-size` |
 | `/queue` · карантин і запис | відкладені, карантин, модерація, записи та збіг ключа повтору | `queue-deferred`, `queue-quarantine`, `queue-moderation`, `queue-writes`, `write-key-check`, `write-N`, `btn-quarantine_clear` |
 | `/stats` · статистика | ролі, час пачки, паритет та A/B replay | `stats-roles`, `stats-role-<role>`, `stats-session-table`, `stats-parity`, `stats-ab-panel`, `stats-ab`, `btn-stats_ab_think` |
@@ -118,6 +121,12 @@
    перевірка ключів повтору узгоджується з `WriteRecord`.
 6. `/sessions` · `sessions-table`, `session-N-batch-N`: підсумок і
    причини завершення сесії збігаються з `/run`.
+7. `/run` · `run-diagnostic`, `run-auto-recovery`: підсумок пачок, викликів,
+   токенів і черги повний (не обрізаний останніми 500 викликами). У сесії з
+   «перекласти все» після збою екран показує «раунд N з M», наступну меншу
+   пачку й попередню сесію, а наступний раунд стартує сам, без натискання
+   «повторити відкладені». Після квоти є `run-quota-reset`; після вичерпання
+   раундів — причина `recovery_limit_reached`.
 
 Автотести не додаються й не запускаються (D-08). Gate перевіряє статику;
 поведінкове приймання робиться у браузері штатним браузером Codex за протоколом `docs/WEB.md`.

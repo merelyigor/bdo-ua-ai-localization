@@ -101,6 +101,25 @@ def _last_log_lines(log_path: Path, count: int = 20) -> str:
     return "\n".join(lines[-count:])
 
 
+def rotate_log(path: Path, max_bytes: int = 10_000_000, backups: int = 3) -> None:
+    """Ротує журнал перед новим запуском, лишаючи не більше `backups` копій."""
+    try:
+        if path.stat().st_size <= max_bytes:
+            return
+    except OSError:
+        return
+    data_dir = path.parent.resolve()
+    for index in range(backups, 0, -1):
+        target = path.with_name(f"{path.name}.{index}")
+        if target.resolve().parent != data_dir:
+            continue
+        if index == backups:
+            target.unlink(missing_ok=True)
+        source = path.with_name(f"{path.name}.{index - 1}") if index > 1 else path
+        if source.exists():
+            source.replace(target)
+
+
 def start(settings: Settings, wait_seconds: float = WAIT_SECONDS) -> tuple[int, str]:
     """Запускає вебсервер, якщо він ще не відповідає на локальний healthcheck."""
     settings.shots_dir.mkdir(parents=True, exist_ok=True)
@@ -116,6 +135,7 @@ def start(settings: Settings, wait_seconds: float = WAIT_SECONDS) -> tuple[int, 
     if pid is not None and _pid_is_alive(pid):
         return 1, f"процес є, але /health мовчить · дивись {settings.log_path}"
 
+    rotate_log(settings.log_path)
     try:
         with settings.log_path.open("a", encoding="utf-8") as log_file:
             process = subprocess.Popen(

@@ -183,6 +183,7 @@
         <label class="models-role-toggle"><input id="start-all" name="include_deferred" value="true" type="checkbox" role="switch" aria-labelledby="start-all-label"{% if running %} disabled{% endif %}><span class="models-role-switch" aria-hidden="true"></span></label>
       </div>
       <p class="start-summary" id="start-summary"></p>
+      <p class="empty" id="start-auto-recovery-hint" hidden>система сама дробить невдалі пачки й повторює тимчасові збої; зупиниться на квоті, критичній помилці або ліміті спроб</p>
       {% if free_model and not running %}
       <p class="empty" id="start-free-batch-hint">Для безкоштовної моделі почніть із 5–15 рядків: велика відповідь може обірватися.</p>
       {% endif %}

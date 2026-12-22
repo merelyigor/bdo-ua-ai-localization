@@ -5,7 +5,7 @@ import logging
 import re
 import sys
 import time
-from typing import TextIO
+from typing import Any, TextIO
 
 SECRET_PATTERNS = (
     re.compile(r"(?P<prefix>\bx-api-key\s*[:=]\s*)[^\s,;\"']+", re.IGNORECASE),
@@ -16,6 +16,22 @@ SECRET_PATTERNS = (
         re.IGNORECASE,
     ),
     re.compile(r"\bsk-[A-Za-z0-9_-]{8,}\b"),
+)
+
+_CORRELATION_FIELDS = (
+    "session_id",
+    "batch_id",
+    "step",
+    "role",
+    "call_id",
+    "provider",
+    "model",
+    "reason",
+    "recovery_round",
+    "rows",
+    "code",
+    "status",
+    "retryable",
 )
 
 
@@ -44,6 +60,10 @@ class RedactSecrets(logging.Filter):
                 key: redact(value) if isinstance(value, str) else value
                 for key, value in record.args.items()
             }
+        for field in _CORRELATION_FIELDS:
+            value = getattr(record, field, None)
+            if isinstance(value, str):
+                setattr(record, field, redact(value))
         return True
 
 
@@ -51,12 +71,17 @@ class JsonFormatter(logging.Formatter):
     """Форматує запис логера одним JSON-об'єктом на рядок."""
 
     def format(self, record: logging.LogRecord) -> str:
-        entry: dict[str, str] = {
+        entry: dict[str, Any] = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(record.created)),
             "level": record.levelname,
             "logger": record.name,
             "msg": redact(record.getMessage()),
         }
+        for field in _CORRELATION_FIELDS:
+            value = getattr(record, field, None)
+            if value is None:
+                continue
+            entry[field] = redact(value) if isinstance(value, str) else value
         if record.exc_info:
             entry["exc"] = redact(self.formatException(record.exc_info))
         return json.dumps(entry, ensure_ascii=False)

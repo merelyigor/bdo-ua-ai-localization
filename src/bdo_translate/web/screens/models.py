@@ -468,6 +468,23 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
         catalog_meta = f"{catalog_meta} · знято {fetched_label}"
     elif not has_probe:
         catalog_meta = "каталог ще не знятий"
+    fallback_spec = roles.fallback
+    fallback_models: list[dict[str, Any]] = []
+    if fallback_spec.enabled:
+        ordered_fallback = repo.fallback_order(fallback_spec.provider, fallback_spec.models)
+        for index, name in enumerate(ordered_fallback):
+            fallback_models.append(
+                {
+                    "provider": fallback_spec.provider,
+                    "model": name,
+                    "position": index + 1,
+                    "can_up": index > 0,
+                    "can_down": index + 1 < len(ordered_fallback),
+                    "active": selected_provider == fallback_spec.provider
+                    and selected_model == name,
+                    "locked": repo.is_locked(fallback_spec.provider, name),
+                }
+            )
     return {
         "providers": provider_rows,
         "pluralize": pluralize,
@@ -495,6 +512,8 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
         },
         "model_check_result": last_check,
         "role_preferences": role_rows,
+        "fallback_enabled": fallback_spec.enabled,
+        "fallback_models": fallback_models,
         "think_mode": think_mode,
         "supported_efforts": supported_efforts,
         "opencode_slots": opencode_slots,
@@ -528,8 +547,7 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
 
 def _ensure_idle(state: WebState) -> None:
     """Відмовляє у зміні моделі, роздумів чи джерел, поки йде прогін."""
-    current = state.runner.current()
-    if current is not None and current["status"] == "running":
+    if state.runner.is_active():
         raise StateError("Іде прогін · дочекайтеся його завершення", reason="session_running")
 
 
@@ -910,6 +928,29 @@ async def models_env_clear(state: WebState, form: dict[str, str]) -> ActionResul
     return {"message": "налаштування джерела прибрано"}
 
 
+async def models_fallback_move(state: WebState, form: dict[str, str]) -> ActionResult:
+    """Переставляє модель у дозволеному fallback-ланцюжку go/*-free."""
+    _ensure_idle(state)
+    fallback = state.services.roles().fallback
+    if not fallback.enabled or not fallback.models:
+        raise BdoError("fallback вимкнено у config/roles.json", reason="fallback_disabled")
+    model = form.get("model", "")
+    direction = form.get("direction", "")
+    if direction not in {"up", "down"}:
+        raise BdoError("невідомий напрямок", reason="invalid_direction")
+    repo = state.services.repo()
+    ordered = repo.fallback_order(fallback.provider, fallback.models)
+    if model not in ordered:
+        raise BdoError("моделі немає у fallback-ланцюжку", reason="unknown_model")
+    index = ordered.index(model)
+    target = index - 1 if direction == "up" else index + 1
+    if not 0 <= target < len(ordered):
+        return {"message": "порядок не змінився"}
+    ordered[index], ordered[target] = ordered[target], ordered[index]
+    repo.set_fallback_order(fallback.provider, ordered)
+    return {"message": "порядок fallback збережено"}
+
+
 SCREEN = Screen(key="models", label="моделі", build=build, group="work")
 ACTIONS = (
     Action(name="models_choose", label="обрати", screen="models", handler=models_choose),
@@ -934,6 +975,12 @@ ACTIONS = (
         label="Перевірити провайдери",
         screen="models",
         handler=models_probe,
+    ),
+    Action(
+        name="models_fallback_move",
+        label="змінити порядок fallback",
+        screen="models",
+        handler=models_fallback_move,
     ),
     Action(
         name="models_env_write",
