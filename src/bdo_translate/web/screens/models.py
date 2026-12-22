@@ -152,6 +152,7 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
                 "hidden": hidden_count if listed else "—",
                 "raw_count": raw.get("raw_count", len(model_names)) if listed else "—",
                 "free_count": raw.get("free_count", 0) if listed else "—",
+                "error_code": error_code,
                 "error": label(error_code) if error_code else "",
             }
         )
@@ -195,19 +196,49 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
                     "thinking": thinking,
                     "thinking_hint": thinking_hint,
                     "levels": levels,
+                    "free": model_name.endswith("-free"),
                     "global": is_global,
                     "locked": (name, model_name) in locked_pairs,
                 }
             )
 
     selected_provider, selected_model = active_model(repo, roles)
+    default_provider = roles.default_provider
+    default_model = roles.default_model
+    default_probe = raw_providers.get(default_provider) if isinstance(raw_providers, dict) else None
+    default_names = default_probe.get("models") if isinstance(default_probe, dict) else None
+    default_in_catalog = default_model in default_names if isinstance(default_names, list) else True
+    if (default_provider, default_model) in locked_pairs:
+        default_model_hint = "типова модель замкнена"
+    elif not default_in_catalog:
+        default_model_hint = "типової моделі немає в каталозі"
+    else:
+        default_model_hint = ""
+
+    def _provider_rank(provider: str) -> int:
+        if provider in _PROVIDER_ORDER:
+            return _PROVIDER_ORDER.index(provider)
+        return len(_PROVIDER_ORDER)
+
     catalog_models.sort(
         key=lambda item: (
             not item["global"],
-            not item["model"].endswith("-free"),
+            _provider_rank(item["provider"]),
+            not item["free"],
             item["model"].casefold(),
         )
     )
+    provider_counts: dict[str, int] = {}
+    for item in catalog_models:
+        provider_counts[item["provider"]] = provider_counts.get(item["provider"], 0) + 1
+    catalog_provider_filters = [
+        {
+            "name": name,
+            "label": _PROVIDER_LABELS.get(name, name),
+            "count": provider_counts[name],
+        }
+        for name in sorted(provider_counts, key=_provider_rank)
+    ]
     active_spec = roles.provider(selected_provider)
     active_capability = repo.model_capability(selected_provider, selected_model)
     if active_capability is not None:
@@ -391,13 +422,17 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
     local_source_status = []
     for name in ("omlx", "llamaswap", "ollama"):
         status = next((item for item in provider_rows if item["name"] == name), {})
-        if _hidden_local(status):
-            continue
         display_name = _PROVIDER_LABELS[name]
-        if status.get("error"):
-            message = f"{display_name} · недоступна: {status['error']}"
+        if status.get("error_code") == "model_unreachable":
+            message = f"{display_name} · не запущено або недоступне"
+        elif status.get("error"):
+            message = f"{display_name} · {status['error']}"
         elif status.get("reach") == "ok":
-            message = f"{display_name} · доступне джерело"
+            count = status.get("count")
+            if count == 0:
+                message = f"{display_name} · доступне, але моделей немає"
+            else:
+                message = f"{display_name} · доступне джерело"
         else:
             message = f"{display_name} · каталог ще не знятий"
         local_source_status.append({"provider": name, "label": display_name, "message": message})
@@ -438,6 +473,7 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
         "pluralize": pluralize,
         "local_source_status": local_source_status,
         "catalog_models": catalog_models,
+        "catalog_provider_filters": catalog_provider_filters,
         "catalog_fetched_at": fetched_at if isinstance(fetched_at, str) else "",
         "hidden_filters": hidden_filters,
         "go_free_count": next(
@@ -448,6 +484,8 @@ async def build(state: WebState, query: Query) -> dict[str, Any]:
         "selected_provider": selected_provider,
         "selected_model": selected_model,
         "has_choice": choice.provider is not None and choice.model is not None,
+        "default_model_usable": not default_model_hint,
+        "default_model_hint": default_model_hint,
         "active_model": {
             "remote": active_spec.remote,
             "free": selected_model.endswith("-free"),
@@ -525,6 +563,18 @@ async def models_choose(state: WebState, form: dict[str, str]) -> ActionResult:
 async def models_choice_reset(state: WebState, form: dict[str, str]) -> ActionResult:
     """Скидає модель і провайдера, лишаючи налаштування роздумів."""
     _ensure_idle(state)
+    roles = state.services.roles()
+    provider = roles.default_provider
+    model = roles.default_model
+    repo = state.services.repo()
+    if repo.is_locked(provider, model):
+        raise BdoError("типова модель замкнена", reason="model_locked")
+    probe_result = state.results.get("models_probe", {})
+    raw_providers = probe_result.get("providers", {}) if isinstance(probe_result, dict) else {}
+    default_probe = raw_providers.get(provider) if isinstance(raw_providers, dict) else None
+    default_names = default_probe.get("models") if isinstance(default_probe, dict) else None
+    if isinstance(default_names, list) and model not in default_names:
+        raise BdoError("типової моделі немає в каталозі", reason="missing_model")
     state.services.repo().reset_model_choice()
     target = "/start" if form.get("return_to") == "/start" else "/models"
     return {"message": "вибір моделі скинуто", "redirect": target}
@@ -720,9 +770,7 @@ async def probe_provider(state: WebState, name: str) -> dict[str, Any]:
     spec = roles.provider(name)
     try:
         all_models = await state.services.transport(name).models()
-        models = [
-            model for model in all_models if spec.keep_model(model) or model.endswith("-free")
-        ]
+        models = [model for model in all_models if spec.keep_model(model)]
         thinking_capabilities: dict[str, dict[str, str | None]] = {}
         for model in models:
             configured = spec.reasoning_off.get(model, spec.reasoning_off.get("*"))
@@ -773,13 +821,21 @@ async def probe_provider(state: WebState, name: str) -> dict[str, Any]:
             "hidden": len(all_models) - len(models),
             "raw_count": len(all_models),
             "free_count": sum(model.endswith("-free") for model in all_models),
+            "optional": not spec.remote,
         }
     except BdoError as exc:
         previous = state.results.get("models_probe", {}).get("providers", {}).get(name)
         result = (
-            {**previous, "error": exc.reason or "provider_error"}
+            {
+                **previous,
+                "error": exc.reason or "provider_error",
+                "optional": not spec.remote,
+            }
             if isinstance(previous, dict)
-            else {"error": exc.reason or "provider_error"}
+            else {
+                "error": exc.reason or "provider_error",
+                "optional": not spec.remote,
+            }
         )
 
     probe_result = state.results.setdefault("models_probe", {"providers": {}})
@@ -816,7 +872,10 @@ async def models_probe(state: WebState, form: dict[str, str]) -> ActionResult:
     previous_fetched_at = probe_result.get("fetched_at")
     gathered = await asyncio.gather(*(probe_provider(state, name) for name in roles.providers))
     transient_errors = any(
-        result.get("error") and result.get("error") != "provider_key_missing" for result in gathered
+        result.get("error")
+        and result.get("error") != "provider_key_missing"
+        and not result.get("optional")
+        for result in gathered
     )
     if transient_errors:
         probe_result["fetched_at"] = previous_fetched_at

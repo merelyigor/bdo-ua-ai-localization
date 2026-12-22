@@ -1620,7 +1620,9 @@ function initializeModelsCatalog() {
       ? result.providers
       : {};
     const transientErrors = Object.values(providerResults).some(providerResult =>
-      typeof providerResult?.error === "string" && providerResult.error !== "provider_key_missing"
+      typeof providerResult?.error === "string" &&
+      providerResult.error !== "provider_key_missing" &&
+      providerResult.optional !== true
     );
     if (transientErrors) {
       if (refreshError) {
@@ -1635,6 +1637,21 @@ function initializeModelsCatalog() {
         }
       }
       return;
+    }
+    for (const [provider, providerResult] of Object.entries(providerResults)) {
+      if (providerResult?.optional !== true) continue;
+      const status = catalog.querySelector(`[data-local-status="${provider}"]`);
+      if (!status) continue;
+      const label = status.dataset.localLabel || provider;
+      if (typeof providerResult.error === "string") {
+        status.textContent = `${label} · не запущено або недоступне`;
+        status.title = providerResult.error;
+      } else if (Array.isArray(providerResult.models)) {
+        status.textContent = providerResult.models.length
+          ? `${label} · доступне джерело`
+          : `${label} · доступне, але моделей немає`;
+        status.title = "";
+      }
     }
     if (Object.values(providerResults).some(providerResult => providerResult?.changed)) {
       window.location.reload();
@@ -1667,7 +1684,40 @@ function initializeModelsCatalog() {
   });
 }
 
+function initializeModelsCatalogFilters() {
+  const catalog = document.getElementById("models-catalog");
+  if (!catalog) return;
+  const rows = Array.from(catalog.querySelectorAll("tr.model-row"));
+  const search = document.getElementById("models-catalog-search");
+  const provider = document.getElementById("models-catalog-provider");
+  const freeOnly = document.getElementById("models-catalog-free");
+  const count = document.getElementById("models-catalog-count");
+  const empty = document.getElementById("models-catalog-empty");
+  if (!rows.length || !search || !provider || !freeOnly || !count) return;
+  const update = () => {
+    const query = search.value.trim().toLocaleLowerCase("uk-UA");
+    const chosenProvider = provider.value;
+    const onlyFree = freeOnly.checked;
+    let visible = 0;
+    for (const row of rows) {
+      const model = (row.dataset.model || "").toLocaleLowerCase("uk-UA");
+      const matches = (!query || model.includes(query))
+        && (!chosenProvider || row.dataset.provider === chosenProvider)
+        && (!onlyFree || row.dataset.free === "true");
+      row.hidden = !matches;
+      if (matches) visible += 1;
+    }
+    count.textContent = `показано ${visible} із ${rows.length}`;
+    if (empty) empty.hidden = visible !== 0;
+  };
+  search.addEventListener("input", update);
+  provider.addEventListener("change", update);
+  freeOnly.addEventListener("change", update);
+  update();
+}
+
 initializeModelsCatalog();
+initializeModelsCatalogFilters();
 initializePromptDialogs();
 initializeStartForm();
 initializeReview();

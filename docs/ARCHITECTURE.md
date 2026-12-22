@@ -129,7 +129,7 @@
 | `web/screens/review.py` | перегляд і рішення щодо пропозицій | `build`, `review_approve`, `review_reject` | P09 |
 | `web/templates/`, `web/static/` | екрани й стилі | див. «Екрани» | P01+ |
 | `pipeline/events.py`, `pipeline/runner.py` | потік подій прогону | SSE `/events`; подія `Event` має `kind`, `session_id`, `batch_id`, `data`, `at`; `call_live` несе `role`, `channel` і `delta` каналів `request`/`thinking`/`content`, `LiveCalls` зберігає їх для екрана виклику | P05, P09 |
-| `web/screens/models.py` | вибір моделі й параметра think | `models_choose`, `models_choice_reset`, `models_lock`, `models_unlock`, `models_check`, `models_think`; модель зберігає `ModelChoice`, замкнення — `ModelLock` | P09 |
+| `web/screens/models.py` | каталог, вибір моделі й параметра think | `build` (пошук і фільтри каталогу, статуси локальних джерел), `probe_provider` (фільтр `models_filter`, `optional` для локальних), `models_choose`, `models_choice_reset`, `models_lock`, `models_unlock`, `models_check`, `models_think`; модель зберігає `ModelChoice`, замкнення — `ModelLock` | P09, D-68 |
 | `model/usage.py`, `web/app.py` | ліміти OpenCode Go | `read_usage`, `clear_usage_cache`; маршрут `GET /limits.json` і кеш у памʼяті процесу | P09 |
 
 ## Екрани (D-34)
@@ -138,7 +138,7 @@
 |---|---|---|---|
 | `/status` | `status.html` | `BDO_ENV`, хост API, «ключ · задано», версія, перевірка редагування логів | P01 |
 | `/api` | `api.html` | `GET /me` (роль, канали, ліміти, `batch.max_items`), вибірка за режимом, контекст, памʼять, помилка API з кодом і підказкою | P02 |
-| `/models` | `models.html` | провайдери, досяжність, вибір моделі й `think`, замкнення моделі, ролі, smoke-перевірки та ліміти Go | P03, P09 |
+| `/models` | `models.html` | провайдери, досяжність, каталог із пошуком, фільтром джерела й безкоштовних, вибір моделі й `think`, замкнення моделі, ролі, smoke-перевірки та ліміти Go | P03, P09, D-68 |
 | `/calls` | `calls.html` | останні 50 викликів: роль, модель, стан, помилка, мс, токени | P03 |
 | `/call?id=<id>` | `call.html` | запит як бачила модель, роздуми, відповідь, розібраний JSON, кнопка «Повторити» | P03 |
 | `/quality` | `quality.html` | перевірка введеного тексту, приклади зламаного вводу для девʼяти кодів, пошук рядків і payload worker | P04, P10 |

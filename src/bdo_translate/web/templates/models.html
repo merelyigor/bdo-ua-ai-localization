@@ -81,9 +81,13 @@
               {% if run_locked %}<span class="run-lock" data-tip="{{ run_lock_tip }}">{% endif %}<button type="submit" class="btn-quiet"{% if run_locked %} disabled aria-disabled="true"{% endif %}>перевірити рівні заново</button>{% if run_locked %}</span>{% endif %}
             </form>
             {% if has_choice %}
-              <form method="post" action="/action/models_choice_reset">
-                {% if run_locked %}<span class="run-lock" data-tip="{{ run_lock_tip }}">{% endif %}<button id="models_choice_reset" type="submit" class="btn-quiet"{% if run_locked %} disabled aria-disabled="true"{% endif %}>до типової моделі</button>{% if run_locked %}</span>{% endif %}
-              </form>
+              {% if default_model_usable %}
+                <form method="post" action="/action/models_choice_reset">
+                  {% if run_locked %}<span class="run-lock" data-tip="{{ run_lock_tip }}">{% endif %}<button id="models_choice_reset" type="submit" class="btn-quiet"{% if run_locked %} disabled aria-disabled="true"{% endif %}>до типової моделі</button>{% if run_locked %}</span>{% endif %}
+                </form>
+              {% else %}
+                <button id="models_choice_reset" type="button" class="btn-quiet" disabled title="{{ default_model_hint }}">до типової моделі</button>
+              {% endif %}
             {% endif %}
           </div>
         </div>
@@ -212,14 +216,30 @@
     </div>
     <p class="empty model-catalog-preloader" role="status" aria-live="polite"{% if has_probe %} hidden{% endif %}>Знімаю каталоги джерел…</p>
     {% if catalog_models %}
+      <div class="model-catalog-filters" id="model-catalog-filters">
+        <label class="model-catalog-search-wrap" for="models-catalog-search">
+          {{ icon("search") }}
+          <span class="visually-hidden">Пошук моделі</span>
+          <input id="models-catalog-search" type="search" placeholder="пошук моделі" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="visually-hidden" for="models-catalog-provider">Джерело</label>
+        <select id="models-catalog-provider">
+          <option value="">усі джерела</option>
+          {% for item in catalog_provider_filters %}
+            <option value="{{ item.name }}">{{ item.label }} · {{ item.count }}</option>
+          {% endfor %}
+        </select>
+        <label class="model-catalog-free"><input id="models-catalog-free" type="checkbox"><span>лише безкоштовні</span></label>
+        <span id="models-catalog-count" class="empty" aria-live="polite">показано {{ catalog_models|length }} із {{ catalog_models|length }}</span>
+      </div>
       <div class="model-table-wrap">
         <table class="bdo-table model-table">
           <thead><tr><th>ДЖЕРЕЛО</th><th>МОДЕЛЬ</th><th>СТАН</th><th>РОЗДУМИ</th><th>РІВНІ</th><th>ДІЇ</th></tr></thead>
           <tbody>
             {% for model in catalog_models %}
-              <tr class="model-row{% if model.global %} is-global-selected{% endif %}{% if model.locked %} is-locked{% endif %}">
+              <tr class="model-row{% if model.global %} is-global-selected{% endif %}{% if model.locked %} is-locked{% endif %}" data-provider="{{ model.provider }}" data-model="{{ model.model|lower }}" data-free="{{ 'true' if model.free else 'false' }}">
                 <td class="model-runtime">{{ model.provider }}</td>
-                <td class="model-name mono">{{ model.model }}</td>
+                <td><div class="model-name-cell"><span class="model-name mono" title="{{ model.model }}">{{ model.model }}</span>{% if model.free %}<span class="chip model-free-chip">безкоштовна</span>{% endif %}</div></td>
                 <td><span class="model-status {% if model.locked %}model-status-locked{% else %}model-status-available{% endif %}">{{ model.status }}</span></td>
                 <td><span class="chip" title="{{ model.thinking_hint }}">{{ model.thinking }}</span></td>
                 <td>{{ model.levels }}</td>
@@ -256,6 +276,10 @@
           </tbody>
         </table>
       </div>
+      <p id="models-catalog-empty" class="empty" hidden>за цими фільтрами моделей немає</p>
+      {% if hidden_filters %}
+        <p class="empty model-hidden-filters">сховано фільтром: {% for item in hidden_filters %}{{ item.count }} ({{ item.provider }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
+      {% endif %}
     {% elif not has_probe %}
       <p class="empty">каталог ще не знятий</p>
     {% else %}

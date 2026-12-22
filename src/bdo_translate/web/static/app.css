@@ -1269,7 +1269,10 @@ body{
 /* Відкрита шухляда · язичок ховається: він стояв би збоку посеред сторінки
    й накривав її вміст, а закриває шухляду кнопка «сховати». */
 .limits-drawer.is-open .limits-tab{display:none}
-.limits-drawer-head{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13px}
+.limits-drawer-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
+.limits-drawer-head [data-limits-hide]{margin-left:auto}
+.limits-external{color:var(--bda);font-size:11px;line-height:1.25;text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+.limits-external:hover{color:var(--gold-soft)}
 /* P45 · Step 1.2 · фіксована вкладка лімітів (≈70 px) на вузьких екранах
    заходить на праву межу .wrap: ширину вкладки перекриває лише body
    padding-right (28 px), тобто ≈42 px. Доки контейнер 1240 px не має
@@ -1396,6 +1399,20 @@ body{
 .model-actions{flex-wrap:wrap;row-gap:4px;white-space:normal}
 .model-actions form,.model-actions button{flex:0 0 auto}
 .model-actions button{min-width:max-content}
+.model-catalog-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+.model-catalog-search-wrap{display:flex;align-items:center;gap:6px;min-width:220px;max-width:420px;flex:1 1 260px;padding:0 8px;border:1px solid var(--bd);border-radius:8px;background:var(--s2)}
+.model-catalog-search-wrap .icon{width:14px;height:14px;color:var(--tm);flex:none}
+.model-catalog-search-wrap input[type="search"]{width:100%;min-width:0;padding:6px 0;border:0;background:transparent;color:var(--tp);outline:none}
+.model-catalog-search-wrap:focus-within{border-color:var(--bda);box-shadow:0 0 0 2px var(--acc-bg)}
+.model-catalog-filters select{width:auto;min-height:30px;max-width:240px;flex:0 1 240px;padding:5px 8px;border:1px solid var(--bd);border-radius:8px;background:var(--s2);color:var(--tp);font:inherit;font-size:12px}
+.model-catalog-free{display:inline-flex;align-items:center;gap:6px;color:var(--ts);font-size:12px;white-space:nowrap;cursor:pointer}
+.model-catalog-free input{accent-color:var(--bda)}
+#models-catalog-count{margin-left:auto;white-space:nowrap}
+.model-name-cell{display:flex;align-items:center;gap:6px;min-width:0}
+.model-name-cell .model-name{min-width:0}
+.model-free-chip{flex:none;padding:2px 6px;font-size:10px;line-height:1.2;color:var(--ok-tx);border-color:var(--ok-tx);background:var(--ok-bg)}
+.model-row[hidden]{display:none}
+.model-hidden-filters{margin:8px 0 0}
 @media(max-width:760px){
   .model-table th:nth-child(1),.model-table td:nth-child(1){width:11%}
   .model-table th:nth-child(2),.model-table td:nth-child(2){width:25%}
@@ -1405,6 +1422,12 @@ body{
   .model-table th:nth-child(6),.model-table td:nth-child(6){width:25%}
   .model-row.is-global-selected .model-name{overflow:visible;overflow-wrap:anywhere;text-overflow:clip;white-space:normal}
   .model-row.is-global-selected .model-selected-badge{display:inline-block;margin:4px 0 0;max-width:100%;white-space:normal;vertical-align:baseline}
+  .model-catalog-filters{align-items:stretch}
+  .model-catalog-search-wrap{max-width:none;flex-basis:100%}
+  .model-catalog-filters select{width:auto;max-width:none;flex:1 1 180px}
+  #models-catalog-count{margin-left:0}
+  .model-name-cell{flex-wrap:wrap}
+  .model-name-cell .model-name{white-space:normal;overflow-wrap:anywhere}
 }
 .local-source-status-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:8px 0 12px;padding:7px 9px;border-radius:var(--control-radius);background:var(--s2);color:var(--ts);font-size:12px}
 .source-save-status{padding:8px 10px;border:1px solid var(--ok-tx);border-radius:var(--control-radius);background:var(--ok-bg);color:var(--ok-tx);font-size:12px}
